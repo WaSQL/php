@@ -53,6 +53,14 @@ include_once("{$progpath}/wasql.php");
 include_once("{$progpath}/database.php");
 include_once("{$progpath}/user.php");
 include_once("{$progpath}/extras/system.php");
+
+//this cron requires mysql version 5.7 or newer
+$dbversion=getDBVersion();
+if($dbversion > 5.7){
+	cronMessage("ERROR: cron.php now requires mysql version 5.7 or greater.  For older mysql versions run cron_old.php instead.");
+	exit;
+}
+
 global $databaseCache;
 $etime=microtime(true)-$starttime;
 $etime=(integer)$etime;
