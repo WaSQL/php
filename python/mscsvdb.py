@@ -3,6 +3,7 @@
 Installation
 	python3 -m pip install pyodbc
 References
+	https://code.google.com/archive/p/pyodbc/wikis/FAQs.wiki
 
 """
 
@@ -38,7 +39,7 @@ def connect(params):
 
 	#build connection string list
 	conn_list = [
-		"Driver={Microsoft Access Text Driver (*.txt, *.csv)}",
+		"Driver=Microsoft Access Text Driver (*.txt, *.csv)",
 		'FIL=text',
 		'DriverId=27',
 		'Extensions=asc,csv,tab,txt',
@@ -47,14 +48,14 @@ def connect(params):
 		'IMEX=1',
 		"DelimitedBy=|",
 		'MaxScanRows=2',
-		'Extended Properties="Mode=ReadWrite;ReadOnly=false;MaxScanRows=2;HDR=YES"'
+		'Extended Properties="Mode=ReadWrite;ReadOnly=false;MaxScanRows=2;HDR=YES"',
 		]
 	conn_list.append("Dbq={}".format(dbconfig['dbq']))
 	s=';'
 	conn_str=s.join(conn_list)
 
 	try:
-		conn_mscsv = pyodbc.connect(conn_str)
+		conn_mscsv = pyodbc.connect(conn_str, readonly=True, autocommit=True)
 	except Exception as err:
 		common.abort(sys.exc_info(),err)
 
