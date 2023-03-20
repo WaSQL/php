@@ -1,4 +1,4 @@
-id,name,state_id,state,country_id,country,latitude,longitude
+﻿id,name,state_id,state,country_id,country,latitude,longitude
 52,Ashkāsham,3901,BDS,1,AF,36.68333000,71.53333000
 68,Fayzabad,3901,BDS,1,AF,37.11664000,70.58002000
 78,Jurm,3901,BDS,1,AF,36.86477000,70.83421000
