@@ -19,6 +19,7 @@ try:
     import urllib.parse
     import json
     import smtplib
+    import db
     import config
     from importlib import import_module
     import inspect
@@ -72,6 +73,54 @@ def buildDir(path,mode=0o777,recurse=True):
     else:
         return os.mkdir(path,mode)
 
+#---------- begin function buildFormText
+# @describe returns csv file contents as recordsets
+# @param name string
+# @param params - dictionary
+#   [start] - int - row number to start on with 1 as the first data row
+#   [stop]  - int - row number to stop at
+# @usage recs = common.buildFormText(name)
+# @usage recs = common.buildFormText(name,**params)
+def buildFormText(name,params={}):
+    if '-formname' not in params:
+            params['-formname']='addedit'
+    if 'inputtype' in params:
+            params['-type']=params['inputtype']
+    if '-type' not in params:
+            params['-type']='text'
+    if 'name' in params :
+            name=params['name']
+    if 'id' not in params:
+            params['id']='{}_{}'.format(params['-formname'],name)
+    if 'class' not in params:
+            params['class']='w_form-control'
+    params['value']=buildFormValueParam(name,params)
+    if 'requiredif' in params:
+            params['data-requiredif']=params['requiredif']
+    if 'displayif' in params:
+            params['data-displayif']=params['displayif']
+    params['name']=name
+    if 'viewonly' in params:
+            return '<div class="w_viewonly" id="{}">{}</div>'.format(params['id'],nl2br(params['value']));
+    tag='   <input type="{}" value="{}"'.format(params['-type'],params['value'])
+    tag += setTagAttributes(params)
+    selections=db.getFieldSelections(params)
+    if 'tvals' in selections and isinstance(selections['tvals'], list) and len(selections['tvals']):
+        list_id=name+'_datalist'
+        tag += ' list="{}"'.format(list_id)
+        tag += ' />' 
+        tag += '    <datalist id="{}">'.format(list_id)
+        for i,tval in enumerate(selections['tvals']):
+            if i in selections['dvals']:
+                dval=selections['dvals'][i]
+            else:
+                dval=tval
+            tag += '   <option value="{}">{}</option>'.format(tval,dval)
+        tag += '   </datalist>'
+    else:
+        tag += ' />'
+    return tag
+
 def buildFormValueParam(name,params={},arr=0):
     #load the wasql module from the parent script if it exists
     if 'value' not in params:
@@ -113,6 +162,8 @@ def buildFormValueParam(name,params={},arr=0):
             else:
                 val=params['value']
     return val
+
+
 #---------- begin function buildOnLoad
 # @describe executes javascript in an ajax call by builing an image and invoking onload
 # @param str string - javascript to invoke on load
@@ -732,13 +783,13 @@ def setTagAttributes(atts={},skipatts=[]):
         if att in skipatts:
             continue
         if att in atts and len(atts[att]):
-            val=common.removeHtml(atts[att])
+            val=removeHtml(atts[att])
             val=val.replace('"',"'")
             attstring += ' {}="{}"'.format(att,val)
     #add any data- atts
     for att in atts:
         if att.startswith('data-'):
-            val=common.removeHtml(atts[att])
+            val=removeHtml(atts[att])
             val=val.replace('"',"'")
             attstring += ' {}="{}"'.format(att,val)
     
@@ -933,64 +984,64 @@ def verboseNumber(num):
 # [-enclose] - Field enclosure string defaults to quote
 # [-linedelim] - Line delimiter string defaults to newline
 # @usage
-# 	csv=list2CSV(recs,{
-# 		'-fields':'name,age,color'
-# 	})
+#   csv=list2CSV(recs,{
+#       '-fields':'name,age,color'
+#   })
 # @return string - CSV-formatted output
 def list2CSV(recs = [], params = {}):
-	# Defaults
-	if '-delim' not in params:
-		params['-delim'] = ','
-	if '-enclose' not in params:
-		params['-enclose'] = '"'
-	if '-linedelim' not in params:
-		params['-linedelim'] = "\n"
-	if not isinstance(recs, list) or len(recs) == 0:
-		return "No records found"
-	# Get fields for header row
-	fields = []
-	if '-fields' in params:
-		if isinstance(params['fields'], list):
-			fields = params['-fields']
-		else:
-			fields = re.split(r'[\,\:\;]+', strip(params['-fields']))
-	else:
-		for rec in recs:
-			if not isinstance(rec, str):
-				for k in rec:
-					if k not in fields:
-						fields.append(k)
-			else:
-				fields.append(rec)
-	fieldmap = {}
-	for field in fields:
-		key = field
-		if '-fieldmap' in params and field in params['-fieldmap']:
-			field = params['-fieldmap'][field]
-		elif field+'_dname' in params:
-			field = params[field+'_dname']
-		elif field+'_displayname' in params:
-			field = params[field+'_displayname']
-		else:
-			field = field.lower().replace(' ', '_')
-		fieldmap[key] = field
-	csvlines = []
-	if '-noheader' not in params or params['-noheader'] == 0:
-		if '-force' in params and params['-force']:
-			csvlines.append(csvImplode(list(fieldmap.values()), params['-delim'], params['-enclose'], 1))
-		else:
-			csvlines.append(csvImplode(list(fieldmap.values()), params['-delim'], params['-enclose']))
-	for rec in recs:
-		vals = []
-		for field in fieldmap:
-			if isinstance(rec[field], (dict, list)):
-				rec[field] = json.dumps(rec[field], ensure_ascii=False).encode('utf-8', errors='replace').decode('utf-8') # Convert to JSON don't force ASCII and then replace non-UTF-8 characters in the JSON string with \0xfffd Unicode replacement character
-			vals.append(rec[field])
-		if '-force' in params and params['-force']:
-			csvlines.append(csvImplode(vals, params['-delim'], params['-enclose'], 1))
-		else:
-			csvlines.append(csvImplode(vals, params['-delim'], params['-enclose']))
-	return "\r\n".join(csvlines)
+    # Defaults
+    if '-delim' not in params:
+        params['-delim'] = ','
+    if '-enclose' not in params:
+        params['-enclose'] = '"'
+    if '-linedelim' not in params:
+        params['-linedelim'] = "\n"
+    if not isinstance(recs, list) or len(recs) == 0:
+        return "No records found"
+    # Get fields for header row
+    fields = []
+    if '-fields' in params:
+        if isinstance(params['fields'], list):
+            fields = params['-fields']
+        else:
+            fields = re.split(r'[\,\:\;]+', strip(params['-fields']))
+    else:
+        for rec in recs:
+            if not isinstance(rec, str):
+                for k in rec:
+                    if k not in fields:
+                        fields.append(k)
+            else:
+                fields.append(rec)
+    fieldmap = {}
+    for field in fields:
+        key = field
+        if '-fieldmap' in params and field in params['-fieldmap']:
+            field = params['-fieldmap'][field]
+        elif field+'_dname' in params:
+            field = params[field+'_dname']
+        elif field+'_displayname' in params:
+            field = params[field+'_displayname']
+        else:
+            field = field.lower().replace(' ', '_')
+        fieldmap[key] = field
+    csvlines = []
+    if '-noheader' not in params or params['-noheader'] == 0:
+        if '-force' in params and params['-force']:
+            csvlines.append(csvImplode(list(fieldmap.values()), params['-delim'], params['-enclose'], 1))
+        else:
+            csvlines.append(csvImplode(list(fieldmap.values()), params['-delim'], params['-enclose']))
+    for rec in recs:
+        vals = []
+        for field in fieldmap:
+            if isinstance(rec[field], (dict, list)):
+                rec[field] = json.dumps(rec[field], ensure_ascii=False).encode('utf-8', errors='replace').decode('utf-8') # Convert to JSON don't force ASCII and then replace non-UTF-8 characters in the JSON string with \0xfffd Unicode replacement character
+            vals.append(rec[field])
+        if '-force' in params and params['-force']:
+            csvlines.append(csvImplode(vals, params['-delim'], params['-enclose'], 1))
+        else:
+            csvlines.append(csvImplode(vals, params['-delim'], params['-enclose']))
+    return "\r\n".join(csvlines)
 
 #---------- begin function listFiles--------------------------------------
 # @describe returns a list of files in a directory
@@ -1039,15 +1090,15 @@ def listFilesEx(adir):
 # @return string - Returns a csv string
 # @usage line=csvImplode(parts_array)
 def csvImplode(parts = {}, delim = ',', enclose = '"'): # UNUSED , force = 0):
-	io_stream = io.StringIO()
-	csv_writer = csv.writer(io_stream, delimiter=delim, quotechar=enclose, quoting=csv.QUOTE_MINIMAL)
-	csv_writer.writerow(parts)
-	line = io_stream.getvalue()
-	io_stream.close()
-	line = line.rstrip()
-	line.replace(r'[\r\n]+$', '') # Remove carriage return and/or newline at end of string that may have been added by writerow
-	line = line.rstrip()
-	return line
+    io_stream = io.StringIO()
+    csv_writer = csv.writer(io_stream, delimiter=delim, quotechar=enclose, quoting=csv.QUOTE_MINIMAL)
+    csv_writer.writerow(parts)
+    line = io_stream.getvalue()
+    io_stream.close()
+    line = line.rstrip()
+    line.replace(r'[\r\n]+$', '') # Remove carriage return and/or newline at end of string that may have been added by writerow
+    line = line.rstrip()
+    return line
 
 
 
