@@ -31,7 +31,7 @@ def dasql(tag,query=''):
 #---------- begin function  ----------
 # @exclude internal use and excluded from docs
 def getFieldSelections(info={}):
-    selections=[]
+    selections={}
     if 'tvals' in info:
         if isinstance(info['tvals'], str):
             if(info['tvals'].lower().startswith('select') and inspect.ismodule(wasql)):
