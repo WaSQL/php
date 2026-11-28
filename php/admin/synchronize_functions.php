@@ -5,7 +5,16 @@ function synchronizeSetActive($key){
 	$setactive=$key;
 	return ' active';
 }
+/**
+* @describe returns the sync target host name. Prefers the _config value (set via the admin Config page, loaded into $CONFIG) and falls back to the legacy _settings record
+* @return string - a host name key of $ALLCONFIG, or '' if not set
+* @usage $target=syncronizeGetTarget();
+*/
 function syncronizeGetTarget(){
+	global $CONFIG;
+	if(isset($CONFIG['wasql_synchronize_slave']) && strlen(trim($CONFIG['wasql_synchronize_slave']))){
+		return trim($CONFIG['wasql_synchronize_slave']);
+	}
 	$rec=getDBRecord(array(
 		'-table'=>'_settings',
 		'user_id'=>0,
@@ -185,13 +194,17 @@ function synchronizeApplyTableIndexes($table,$desired){
 }
 function synchronizePost($load,$plain=0){
 	global $USER;
-	//unset($_SESSION['sync_target_url']);
+	//rebuild the url if it was built for a different target
+	if(isset($_SESSION['sync_target_url']) && (!isset($_SESSION['sync_target_url_for']) || $_SESSION['sync_target_url_for'] != $_SESSION['sync_target'])){
+		unset($_SESSION['sync_target_url']);
+	}
 	if(!isset($_SESSION['sync_target_url']) || !strlen($_SESSION['sync_target_url'])){
 		global $ALLCONFIG;
 		$target=$_SESSION['sync_target'];
-		if(!isset($ALLCONFIG[$target])){
+		if(!isset($ALLCONFIG[$target]['name'])){
 			return json_encode(array('error'=>'invalid target'));
 		}
+		$_SESSION['sync_target_url_for']=$target;
 		$uhost=getUniqueHost($ALLCONFIG[$target]['name']);
 		$base=$ALLCONFIG[$target]['name'];
 		if($uhost==$ALLCONFIG[$target]['name'] && stringContains($uhost,'.')){$base="www.{$base}";}

@@ -4,13 +4,20 @@
 	 * */
 	global $CONFIG;
 	global $ALLCONFIG;
-	//sync_target
-	if(!isset($_SESSION['sync_target']) && isset($CONFIG['wasql_synchronize_slave'])){
-		$_SESSION['sync_target']=$CONFIG['wasql_synchronize_slave'];
+	//sync_target - refresh from config until authenticated so a changed target takes effect
+	if(!isset($_SESSION['sync_target']) || !isset($_SESSION['sync_target_auth'])){
+		$_SESSION['sync_target']=syncronizeGetTarget();
 	}
-	//sync_target_url
-	if(!isset($_SESSION['sync_target_url']) || !strlen($_SESSION['sync_target_url'])){
+	//sync_target_url - rebuild if it was built for a different target or the target is not a known host
+	if(isset($_SESSION['sync_target_url']) && (!isset($_SESSION['sync_target_url_for']) || $_SESSION['sync_target_url_for'] != $_SESSION['sync_target'])){
+		unset($_SESSION['sync_target_url']);
+	}
+	if(!isset($ALLCONFIG[$_SESSION['sync_target']]['name'])){
+		unset($_SESSION['sync_target_url']);
+	}
+	elseif(!isset($_SESSION['sync_target_url']) || !strlen($_SESSION['sync_target_url'])){
 		$target=$_SESSION['sync_target'];
+		$_SESSION['sync_target_url_for']=$target;
 		$uhost=getUniqueHost($ALLCONFIG[$target]['name']);
 		$base=$ALLCONFIG[$target]['name'];
 		if($uhost==$ALLCONFIG[$target]['name'] && stringContains($uhost,'.')){$base="www.{$base}";}
@@ -30,7 +37,13 @@
 	}
 	if(!strlen($_SESSION['sync_target'])){
 		//not setup for syncronize
-		$error="Not setup for syncronize. No target specified.".printValue($CONFIG);
+		$error="Not setup for syncronize. No target specified.";
+		setView('error',1);
+		return;
+	}
+	if(!isset($ALLCONFIG[$_SESSION['sync_target']]['name'])){
+		//target is not a host name in config.xml (e.g. a database name), so no target URL can be built
+		$error="Sync target '".encodeHtml($_SESSION['sync_target'])."' is not a host name in config.xml. Choose a Target Host on the Config page.";
 		setView('error',1);
 		return;
 	}
