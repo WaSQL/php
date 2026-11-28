@@ -714,6 +714,8 @@ function securityScanOccurrences(&$pg,$segs,$ctx,$callfilter=true,$concatonly=fa
 			elseif(isset($pg['mixed'][securityScanQ($pg,$name)])){$reason='this variable also holds non-request data in this function';}
 			elseif(isset($pg['weak'][securityScanQ($pg,$name)])){$reason='built from values that are validated in this function';}
 			elseif(isset($pg['keyonly'][securityScanQ($pg,$name)])){$reason='MEDIUM:only request keys matching a pattern reach here, but the value itself is still request data';}
+			//a value copied from the Host header is rated like the header itself
+			if(!strlen($reason) && preg_match('~HTTP_HOST|SERVER_NAME~',$t['origin'])){$reason='Host header - normally only exploitable via cache poisoning';}
 			$out[]=array($start+$idx,'$'.$name,$t['origin'],$t['level'],$reason);
 		}
 	}
