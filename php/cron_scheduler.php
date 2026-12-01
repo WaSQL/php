@@ -169,7 +169,8 @@ ENDOFSQL;
 		
 		//check for wasql.update file
 		if(is_file("{$tpath}/wasql.update")){
-			cronMessage("db:{$CONFIG['name']}, cron_id:{$rec['_id']}, cron_name:{$rec['name']}, msg: WaSQL update",1);
+			//not tied to a cron - $rec here was a leftover from the run_now loop (undefined when nothing was due)
+			cronMessage("db:{$CONFIG['name']}, msg: WaSQL update",1);
 			unlink("{$tpath}/wasql.update");
 			$out=cmdResults('git pull');
 			$message="Cmd: {$out['cmd']}<br><pre style=\"margin-bottom:0px;margin-left:10px;padding:10px;background:#f0f0f0;display:inline-block;border:1px solid #ccc;border-radius:3px;\">{$out['stdout']}".PHP_EOL.$out['stderr']."</pre>";
@@ -524,7 +525,9 @@ function cronMessage($msg,$separate=0){
 	if($cronlog_id != 0){
 		$ok=commonCronLog($msg);
 	}
-	return commonLogMessage('cron_scheduler',$msg,$separate,1);
+	//only echo to a real terminal - under cron stdout is redirected into this same log, so echoing wrote every line twice
+	$echo=(defined('STDOUT') && function_exists('stream_isatty') && @stream_isatty(STDOUT))?1:0;
+	return commonLogMessage('cron_scheduler',$msg,$separate,$echo);
 }
 /** --- function cronUpdate
 * @exclude  - this function is for internal use only and thus excluded from the manual

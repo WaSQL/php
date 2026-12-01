@@ -286,6 +286,14 @@ ENDOFSQL;
 		//per-job timer for _cron.run_length ($starttime is the worker start / 60s loop budget)
 		$cron_job_start=microtime(true);
 		$CRONTHRU['cron_guid']=generateGUID();
+		//a child runs one job; if the page/eval calls exit, cronChildShutdown still logs and releases the cron
+		if($cron_child_id){
+			global $cron_child_job;
+			$cron_child_job=array('rec'=>$cronrec,'crontype'=>$crontype,'start'=>$cron_job_start,'done'=>false);
+			register_shutdown_function('cronChildShutdown');
+			//buffer page output so exit() mid-page still leaves it for the cronlog body
+			ob_start();
+		}
 		if(strtolower($crontype)=='page'){
 	    	//cron is a page.
 	    	$crontype='page';
@@ -394,7 +402,11 @@ ENDOFSQL;
 		$cron_pid=getmypid();
 		cronMessage("Cron ID:{$cronrec['_id']} - Name:{$cronrec['name']}, process_pid: {$cron_pid} finished");
 		//a child runs exactly one job
-		if($cron_child_id){exit(0);}
+		if($cron_child_id){
+			$cron_child_job['done']=true;
+			while(ob_get_level()){ob_end_flush();}
+			exit(0);
+		}
 	}
 	if($etime > 60){break;}
 }
@@ -501,7 +513,43 @@ function cronCleanRecords($cron=array()){
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function cronMessage($msg,$separate=0){
-	return commonLogMessage('cron_worker',$msg,$separate,1);
+	//commonLogMessage always appends to logs/cron_worker.log. Only echo when a person is watching a terminal:
+	//under cron, stdout is redirected into that same log (every line was written twice), and in a child the echo
+	//is output sent before the page runs - so any header() in a cron page warned "headers already sent".
+	$echo=(defined('STDOUT') && function_exists('stream_isatty') && @stream_isatty(STDOUT))?1:0;
+	return commonLogMessage('cron_worker',$msg,$separate,$echo);
+}
+/**
+* @exclude  - this function is for internal use only- excluded from docs
+* child shutdown handler: when a page/eval cron calls exit (or dies) before the normal end of the job,
+* save its buffered output to the cronlog, write the footer and release the _cron row - the same work
+* the normal path does - so the parent no longer has to report "exited without finishing".
+*/
+function cronChildShutdown(){
+	global $cron_child_job;
+	if(!is_array($cron_child_job) || !empty($cron_child_job['done'])){return;}
+	$cron_child_job['done']=true;
+	$rec=$cron_child_job['rec'];
+	$buffered='';
+	while(ob_get_level()){$buffered=ob_get_clean().$buffered;}
+	$err=error_get_last();
+	$fatal=is_array($err) && in_array($err['type'],array(E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR,E_USER_ERROR));
+	$how=$fatal?"fatal error: {$err['message']} in {$err['file']} on line {$err['line']}":'page called exit';
+	$body=array('body'=>$buffered);
+	if($fatal){$body['error']=$err;}
+	$ok=cronLogUpdate(array('body'=>encodeJson($body)));
+	$ok=cronLogUpdate(array('footer'=>encodeJson(array('timestamp'=>getDBTime(),'crontype'=>$cron_child_job['crontype'],'ended'=>$how))));
+	$ok=editDBRecordById('_cron',$rec['_id'],array(
+		'running'		=> 0,
+		'cron_pid'		=> 0,
+		'cronlog_id'	=> 0,
+		'run_length'	=> str_replace(',','',microtime(true)-$cron_child_job['start']),
+		'run_memory'	=> str_replace(',','',memory_get_usage())
+	));
+	$cron_pid=getmypid();
+	cronMessage("Cron ID:{$rec['_id']} - Name:{$rec['name']}, process_pid: {$cron_pid} finished ({$how})");
+	//keep the page output in the worker log, as before
+	if(strlen($buffered)){echo $buffered;}
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
