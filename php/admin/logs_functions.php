@@ -827,6 +827,7 @@ function logsCronLogParseScheduler($lines,&$dupes){
 			$host='';
 			$kind='msg';
 			if(preg_match('/^(\S+) - failed to connect/i',$m[2],$h)){$host=$h[1];$kind='error';}
+			elseif(preg_match('/^db:([^,]+),/',$m[2],$h)){$host=trim($h[1]);}
 			elseif(logsCronLogPhpKind($m[2])){$kind=logsCronLogPhpKind($m[2]);}
 			$entries[]=logsCronLogEntry($line,logsCronLogTime($m[1]),$host,'','',$kind);
 			continue;
