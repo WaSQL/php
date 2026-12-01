@@ -269,13 +269,6 @@ function cronList(){
 			),
 			array(
 				'name'=>'',
-				'icon'=>'icon-file-txt w_gray',
-				'title'=>'view Old Cron log',
-				'class'=>'btn w_white',
-				'onclick'=>"return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'tail','name':'cron',title:'Cron Log'});",
-			),
-			array(
-				'name'=>'',
 				'icon'=>'icon-mark w_green',
 				'title'=>'active',
 				'filter'=>'active eq 1',
