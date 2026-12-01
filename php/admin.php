@@ -1452,6 +1452,7 @@ if(isset($_REQUEST['_menu']) && $_REQUEST['_menu']=='logs'){
 		case 'tail_refresh':
 		case 'filter':
 		case 'userlog':
+		case 'cronlog':
 			echo adminViewPage($_REQUEST['_menu']);
 			echo $wasql_debugValueContent;
 			exit;

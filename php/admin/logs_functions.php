@@ -653,4 +653,432 @@ function logsUserLogOptions($userlog,$f){
 function logsUserLogRaw($userlog,$lines=1000){
 	return logsUserLogRedact(tailFile($userlog['file'],$lines));
 }
+//==================== Cron log viewer (func=cronlog) ====================
+//---------- begin function logsCronLogLoad ----
+/**
+* @describe parses the tail of cron_scheduler.log or cron_worker.log, attributes each line to the
+*	domain (config name) it belongs to, and returns the lines + stats for one domain (default: the
+*	domain we are on). Worker lines only name the domain on "started child pid X for {host}", so
+*	the host is carried to the rest via the child pid and cronlog_id. Exact duplicate timestamped
+*	lines are dropped - the worker/scheduler echo each message AND append it to the log, and the
+*	crontab redirects that echo into the same file.
+* @param name string - cron_scheduler or cron_worker
+* @param host string - domain to show; blank = current $CONFIG['name']; 'all' = every domain
+* @param cron_id string - optional cron _id to narrow to (ids are per-domain, so only used with a host)
+* @param only string - 'issues' to keep only error/warning/failed/released lines
+* @return array - name,file,exists,size_verbose,age,age_verbose,host,cron_id,only,hosts,stats,crons,lines,line_count,dupes
+* @usage $cronlog=logsCronLogLoad('cron_worker','',$_REQUEST['cron_id']);
+*/
+function logsCronLogLoad($name,$host='',$cron_id='',$only=''){
+	global $CONFIG;
+	$name=in_array($name,array('cron_scheduler','cron_worker'))?$name:'cron_worker';
+	if(!strlen($host)){$host=$CONFIG['name'];}
+	$cron_id=isNum($cron_id)?(int)$cron_id:'';
+	$out=array(
+		'name'=>$name,'title'=>$name=='cron_worker'?'Cron Worker':'Cron Scheduler',
+		'file'=>getWaSQLPath('logs')."/{$name}.log",'exists'=>false,
+		'host'=>$host,'current_host'=>$CONFIG['name'],'cron_id'=>$cron_id,'only'=>$only=='issues'?'issues':'',
+		'hosts'=>array(),'crons'=>array(),'lines'=>array(),'line_count'=>0,'dupes'=>0,
+		'first'=>'','last'=>'',
+		'is_worker'=>$name=='cron_worker',
+		'other_name'=>$name=='cron_worker'?'cron_scheduler':'cron_worker',
+		'other_title'=>$name=='cron_worker'?'Scheduler':'Worker'
+	);
+	if(!is_file($out['file'])){
+		$out['hosts'][]=array('host'=>$CONFIG['name'],'count'=>0,'selected'=>$host==$CONFIG['name']?'selected':'');
+		return $out;
+	}
+	$out['exists']=true;
+	$out['size_verbose']=verboseSize(filesize($out['file']));
+	$out['age']=time()-filemtime($out['file']);
+	$out['age_verbose']=verboseTime($out['age']);
+	$raw=tailFile($out['file'],20000);
+	$rawlines=preg_split('/\r?\n/',(string)$raw);
+	$entries=$name=='cron_worker'?logsCronLogParseWorker($rawlines,$out['dupes']):logsCronLogParseScheduler($rawlines,$out['dupes']);
+	//hosts seen (for the domain picker) - include the current one even if it never shows up
+	$hosts=array($CONFIG['name']=>0);
+	foreach($entries as $e){
+		if(strlen($e['host'])){
+			if(!isset($hosts[$e['host']])){$hosts[$e['host']]=0;}
+			$hosts[$e['host']]++;
+		}
+		if(strlen($e['time'])){
+			if($out['first']===''){$out['first']=$e['time'];}
+			$out['last']=$e['time'];
+		}
+	}
+	ksort($hosts);
+	foreach($hosts as $h=>$cnt){
+		$out['hosts'][]=array('host'=>$h,'count'=>$cnt,'selected'=>$h==$host?'selected':'');
+	}
+	//filter to this domain (and cron)
+	$filtered=array();
+	foreach($entries as $e){
+		if($host!='all' && $e['host']!==$host){continue;}
+		if($cron_id!=='' && $host!='all' && (string)$e['cron_id']!==(string)$cron_id){continue;}
+		$filtered[]=$e;
+	}
+	$out['stats']=$name=='cron_worker'?logsCronLogWorkerStats($filtered,$entries):logsCronLogSchedulerStats($filtered,$entries);
+	$out['crons']=logsCronLogCrons($filtered,$name,$host=='all');
+	//lines to display - newest first, capped
+	$show=array();
+	foreach($filtered as $e){
+		if($out['only']=='issues' && !$e['issue']){continue;}
+		$show[]=$e;
+	}
+	$out['line_count']=count($show);
+	$out['lines']=array_slice(array_reverse($show),0,750);
+	foreach($out['lines'] as $i=>$e){
+		$out['lines'][$i]['line_class']=logsCronLogLineClass($e['kind']);
+		$out['lines'][$i]['show_host']=$host=='all'?$e['host']:'';
+	}
+	//row views only see their own row, so give each what its filter link needs
+	foreach($out['crons'] as $i=>$r){
+		$out['crons'][$i]['log']=$name;
+		$out['crons'][$i]['filter_host']=$host=='all'?$r['host']:$host;
+		$out['crons'][$i]['show_domain']=$host=='all';
+	}
+	$out['is_worker']=$name=='cron_worker';
+	$out['other_name']=$name=='cron_worker'?'cron_scheduler':'cron_worker';
+	$out['other_title']=$name=='cron_worker'?'Scheduler':'Worker';
+	$out['stale']=$out['age'] > 300;
+	return $out;
+}
+//---------- begin function logsCronLogTime ----
+/**
+* @describe converts a log timestamp to unix time (0 if unparseable)
+* @param str string - 'Y-m-d H:i:s' or 'Ymd H:i:s'
+* @return int
+*/
+function logsCronLogTime($str){
+	$str=trim($str);
+	if(preg_match('/^\d{8} \d{2}:\d{2}:\d{2}$/',$str)){
+		$d=DateTime::createFromFormat('Ymd H:i:s',$str);
+		return $d?$d->getTimestamp():0;
+	}
+	$t=strtotime($str);
+	return $t?$t:0;
+}
+//---------- begin function logsCronLogEntry ----
+/**
+* @describe builds one normalized log entry
+* @return array
+*/
+function logsCronLogEntry($text,$ts=0,$host='',$cron_id='',$cron_name='',$kind='info'){
+	return array(
+		'text'=>$text,'ts'=>$ts,'time'=>$ts?date('Y-m-d H:i:s',$ts):'','host'=>(string)$host,
+		'cron_id'=>$cron_id,'cron_name'=>$cron_name,'kind'=>$kind,'code'=>'','dur'=>'',
+		'issue'=>in_array($kind,array('error','warning','failed','released'))
+	);
+}
+//---------- begin function logsCronLogPhpKind ----
+/**
+* @describe classifies a raw PHP error line: error, warning, or '' if it is not one
+* @param line string
+* @return string
+*/
+function logsCronLogPhpKind($line){
+	if(preg_match('/(PHP )?(Fatal error|Parse error|Uncaught|Exception)/i',$line)){return 'error';}
+	if(preg_match('/(PHP )?(Warning|Notice|Deprecated)\s*:/i',$line)){return 'warning';}
+	if(preg_match('/\berror\b/i',$line)){return 'error';}
+	return '';
+}
+//---------- begin function logsCronLogTempHost ----
+/**
+* @describe pulls the domain out of a php/temp/{host}_php_*.php path in an error line
+* @param line string
+* @return string
+*/
+function logsCronLogTempHost($line){
+	if(preg_match('/temp[\/\\\\]([a-z0-9\.\-]+)_php_[a-f0-9]+\.php/i',$line,$m)){return $m[1];}
+	return '';
+}
+//---------- begin function logsCronLogParseScheduler ----
+/**
+* @describe parses cron_scheduler.log lines
+* @param lines array - raw lines, oldest first
+* @param dupes int - by reference, count of dropped duplicate lines
+* @return array of entries
+*/
+function logsCronLogParseScheduler($lines,&$dupes){
+	$entries=array();
+	$seen=array();
+	foreach($lines as $line){
+		$line=rtrim($line);
+		if(!strlen(trim($line))){continue;}
+		if(preg_match('/^time:/',$line)){
+			if(isset($seen[$line])){$dupes++;continue;}
+			$seen[$line]=1;
+		}
+		if(preg_match('/^Host:([^,]+), Loop: (\d+), Ymdhis: (\d{8} [\d:]{8}), Count: (\d+)/',$line,$m)){
+			$e=logsCronLogEntry($line,logsCronLogTime($m[3]),trim($m[1]),'','','loop');
+			$e['code']=(int)$m[4];
+			$entries[]=$e;
+			continue;
+		}
+		if(preg_match('/^time:([\d\-]+ [\d:]+), db:([^,]+), cron_id:(\d+), cron_name:(.*?), msg:\s*(.*)$/',$line,$m)){
+			$kind='msg';
+			if(stringContains($m[5],'run_now')){$kind='run_now';}
+			elseif(stringContains($m[5],'error') || stringContains($m[5],'fail')){$kind='error';}
+			$entries[]=logsCronLogEntry($line,logsCronLogTime($m[1]),trim($m[2]),(int)$m[3],trim($m[4]),$kind);
+			continue;
+		}
+		if(preg_match('/^time:([\d\-]+ [\d:]+), (.*)$/',$line,$m)){
+			$host='';
+			$kind='msg';
+			if(preg_match('/^(\S+) - failed to connect/i',$m[2],$h)){$host=$h[1];$kind='error';}
+			elseif(logsCronLogPhpKind($m[2])){$kind=logsCronLogPhpKind($m[2]);}
+			$entries[]=logsCronLogEntry($line,logsCronLogTime($m[1]),$host,'','',$kind);
+			continue;
+		}
+		//untimed: php errors or other stdout
+		$kind=logsCronLogPhpKind($line);
+		$entries[]=logsCronLogEntry($line,0,logsCronLogTempHost($line),'','',$kind?$kind:'output');
+	}
+	return $entries;
+}
+//---------- begin function logsCronLogParseWorker ----
+/**
+* @describe parses cron_worker.log lines, carrying the domain from "started child pid X for {host}"
+*	to that child's other lines (by pid and cronlog_id). Untimed lines (PHP warnings, page output)
+*	go to the domain in a php/temp/{host}_php_ path, else to the domain of the children running at
+*	that moment when they all belong to one domain.
+* @param lines array - raw lines, oldest first
+* @param dupes int - by reference, count of dropped duplicate lines
+* @return array of entries
+*/
+function logsCronLogParseWorker($lines,&$dupes){
+	$entries=array();
+	$seen=array();
+	$pidhost=array();		//child pid => host
+	$loghost=array();		//cron_id|cronlog_id => host
+	$pending=array();		//cron_id => [entry index,...] parent lines waiting for their "started child" line
+	$open=array();			//child pid => host, still running
+	foreach($lines as $line){
+		$line=rtrim($line);
+		if(!strlen(trim($line))){continue;}
+		if(preg_match('/^time:/',$line)){
+			if(isset($seen[$line])){$dupes++;continue;}
+			$seen[$line]=1;
+		}
+		if(preg_match('/^time:([\d\-]+ [\d:]+), Cron ID:(\d+) - (.*)$/',$line,$m)){
+			$ts=logsCronLogTime($m[1]);
+			$cid=(int)$m[2];
+			$rest=$m[3];
+			if(preg_match('/^started child pid (\d+) for (\S+)/',$rest,$s)){
+				$host=$s[2];
+				$pidhost[$s[1]]=$host;
+				$open[$s[1]]=$host;
+				//the parent's "Name:..., cronlog_id:" line came just before this one
+				//oldest unclaimed parent line for this cron id from the same moment (stale ones are dropped)
+				$idx=null;
+				while(!empty($pending[$cid])){
+					$try=array_shift($pending[$cid]);
+					if($ts-$entries[$try]['ts'] <= 5){$idx=$try;break;}
+				}
+				if(!is_null($idx)){
+					$entries[$idx]['host']=$host;
+					$loghost["{$cid}|{$entries[$idx]['code']}"]=$host;
+					$name=$entries[$idx]['cron_name'];
+				}
+				else{$name='';}
+				$entries[]=logsCronLogEntry($line,$ts,$host,$cid,$name,'start');
+				continue;
+			}
+			if(preg_match('/^Name:(.*?), cronlog_id:(\d+), crontype:[^,]*, cmd:.*, cron_pid:(\d+)$/',$rest,$s)){
+				$key="{$cid}|{$s[2]}";
+				$host=isset($pidhost[$s[3]])?$pidhost[$s[3]]:(isset($loghost[$key])?$loghost[$key]:'');
+				$e=logsCronLogEntry($line,$ts,$host,$cid,trim($s[1]),'info');
+				//stash the cronlog_id in 'code' until the started line claims it
+				$e['code']=$s[2];
+				$entries[]=$e;
+				if(!strlen($host)){
+					$pending[$cid][]=count($entries)-1;
+				}
+				continue;
+			}
+			if(preg_match('/^Name:(.*?), child pid (\d+) finished with exit code (-?\d+) in ([\d\.]+)s/',$rest,$s)){
+				$host=isset($pidhost[$s[2]])?$pidhost[$s[2]]:'';
+				unset($open[$s[2]]);
+				$code=(int)$s[3];
+				$e=logsCronLogEntry($line,$ts,$host,$cid,trim($s[1]),$code==0?'finish':'failed');
+				$e['code']=$code;
+				$e['dur']=(float)$s[4];
+				$entries[]=$e;
+				continue;
+			}
+			if(preg_match('/^Name:(.*?), child pid (\d+) exited with code (-?\d+) without finishing/',$rest,$s)){
+				$host=isset($pidhost[$s[2]])?$pidhost[$s[2]]:'';
+				$e=logsCronLogEntry($line,$ts,$host,$cid,trim($s[1]),'released');
+				$e['code']=(int)$s[3];
+				$entries[]=$e;
+				continue;
+			}
+			if(preg_match('/^Name:(.*?), process_pid: (\d+) finished/',$rest,$s)){
+				$host=isset($pidhost[$s[2]])?$pidhost[$s[2]]:'';
+				$entries[]=logsCronLogEntry($line,$ts,$host,$cid,trim($s[1]),'done');
+				continue;
+			}
+			$name=preg_match('/^Name:([^,]+)/',$rest,$s)?trim($s[1]):'';
+			$kind=(stringContains($rest,'failed') || stringContains($rest,'error'))?'error':'info';
+			$host='';
+			if(preg_match_all('/\b(\d{3,})\b/',$rest,$p)){
+				foreach($p[1] as $pid){if(isset($pidhost[$pid])){$host=$pidhost[$pid];break;}}
+			}
+			$entries[]=logsCronLogEntry($line,$ts,$host,$cid,$name,$kind);
+			continue;
+		}
+		//untimed: php errors or page output from a child
+		$kind=logsCronLogPhpKind($line);
+		$host=logsCronLogTempHost($line);
+		if(!strlen($host)){
+			$openhosts=array_unique(array_values($open));
+			if(count($openhosts)==1){$host=array_shift($openhosts);}
+		}
+		$ts=0;
+		if(preg_match('/^time:([\d\-]+ [\d:]+),/',$line,$m)){$ts=logsCronLogTime($m[1]);}
+		$entries[]=logsCronLogEntry($line,$ts,$host,'','',$kind?$kind:'output');
+	}
+	//cronlog_id was only parked in 'code' for matching
+	foreach($entries as $i=>$e){
+		if($e['kind']=='info'){$entries[$i]['code']='';}
+	}
+	return $entries;
+}
+//---------- begin function logsCronLogWorkerStats ----
+/**
+* @describe tile numbers for the worker log
+* @param entries array - this domain's entries
+* @param all array - every entry (for log-wide freshness and unattributed problems)
+* @return array
+*/
+function logsCronLogWorkerStats($entries,$all){
+	$now=time();
+	$s=array('jobs'=>0,'jobs_hour'=>0,'failed'=>0,'released'=>0,'errors'=>0,'warnings'=>0,
+		'avg'=>0,'max'=>0,'max_name'=>'','last'=>'','last_age'=>'','unattributed'=>0,'crons'=>0);
+	$durs=array();
+	$crons=array();
+	foreach($entries as $e){
+		if($e['ts']){$s['last']=$e['time'];$lastts=$e['ts'];}
+		if(strlen($e['cron_name'])){$crons[$e['cron_id'].'|'.$e['cron_name']]=1;}
+		switch($e['kind']){
+			case 'finish':
+			case 'failed':
+				$s['jobs']++;
+				if($e['ts'] && $now-$e['ts']<=3600){$s['jobs_hour']++;}
+				if($e['kind']=='failed'){$s['failed']++;}
+				$durs[]=$e['dur'];
+				if($e['dur']>$s['max']){$s['max']=$e['dur'];$s['max_name']=$e['cron_name'];}
+			break;
+			case 'released':$s['released']++;break;
+			case 'error':$s['errors']++;break;
+			case 'warning':$s['warnings']++;break;
+		}
+	}
+	$s['crons']=count($crons);
+	$s['avg']=count($durs)?round(array_sum($durs)/count($durs),2):0;
+	if(isset($lastts)){$s['last_age']=verboseTime($now-$lastts);}
+	$s['last_age_secs']=isset($lastts)?$now-$lastts:-1;
+	foreach($all as $e){
+		if(!strlen($e['host']) && $e['issue']){$s['unattributed']++;}
+	}
+	return $s;
+}
+//---------- begin function logsCronLogSchedulerStats ----
+/**
+* @describe tile numbers for the scheduler log
+* @param entries array - this domain's entries
+* @param all array - every entry (for unattributed problems)
+* @return array
+*/
+function logsCronLogSchedulerStats($entries,$all){
+	$now=time();
+	$s=array('triggers'=>0,'triggers_hour'=>0,'loops'=>0,'loops_busy'=>0,'errors'=>0,'warnings'=>0,
+		'crons'=>0,'last'=>'','last_age'=>'','unattributed'=>0);
+	$crons=array();
+	foreach($entries as $e){
+		if($e['ts']){$s['last']=$e['time'];$lastts=$e['ts'];}
+		switch($e['kind']){
+			case 'run_now':
+				$s['triggers']++;
+				if($e['ts'] && $now-$e['ts']<=3600){$s['triggers_hour']++;}
+				$crons[$e['cron_id'].'|'.$e['cron_name']]=1;
+			break;
+			case 'loop':
+				$s['loops']++;
+				if($e['code']>0){$s['loops_busy']++;}
+			break;
+			case 'error':$s['errors']++;break;
+			case 'warning':$s['warnings']++;break;
+		}
+	}
+	$s['crons']=count($crons);
+	if(isset($lastts)){$s['last_age']=verboseTime($now-$lastts);}
+	$s['last_age_secs']=isset($lastts)?$now-$lastts:-1;
+	foreach($all as $e){
+		if(!strlen($e['host']) && $e['issue']){$s['unattributed']++;}
+	}
+	return $s;
+}
+//---------- begin function logsCronLogCrons ----
+/**
+* @describe per-cron breakdown rows for the cron log viewer
+* @param entries array - the domain's entries
+* @param name string - cron_scheduler or cron_worker
+* @param showhost boolean - key rows by host too (the "all domains" view)
+* @return array
+*/
+function logsCronLogCrons($entries,$name,$showhost=false){
+	$rows=array();
+	foreach($entries as $e){
+		if(!strlen($e['cron_name']) && $e['cron_id']===''){continue;}
+		$key=($showhost?$e['host'].'|':'').$e['cron_id'].'|'.$e['cron_name'];
+		if(!isset($rows[$key])){
+			$rows[$key]=array('host'=>$e['host'],'cron_id'=>$e['cron_id'],'cron_name'=>$e['cron_name'],
+				'runs'=>0,'failed'=>0,'released'=>0,'durs'=>array(),'max'=>0,'last'=>'','lastts'=>0,'gaps'=>array());
+		}
+		$r=&$rows[$key];
+		if(!strlen($r['cron_name']) && strlen($e['cron_name'])){$r['cron_name']=$e['cron_name'];}
+		$counts=$name=='cron_worker'?in_array($e['kind'],array('finish','failed')):$e['kind']=='run_now';
+		if($counts){
+			$r['runs']++;
+			if($r['lastts'] && $e['ts']){$r['gaps'][]=$e['ts']-$r['lastts'];}
+			if($e['ts']){$r['lastts']=$e['ts'];$r['last']=$e['time'];}
+			if($e['kind']=='failed'){$r['failed']++;}
+			if(strlen($e['dur'])){$r['durs'][]=$e['dur'];if($e['dur']>$r['max']){$r['max']=$e['dur'];}}
+		}
+		if($e['kind']=='released'){$r['released']++;}
+		unset($r);
+	}
+	$out=array();
+	foreach($rows as $r){
+		if(!$r['runs'] && !$r['released']){continue;}
+		$r['avg']=count($r['durs'])?round(array_sum($r['durs'])/count($r['durs']),2):'';
+		$r['every']=count($r['gaps'])?verboseTime((int)round(array_sum($r['gaps'])/count($r['gaps']))):'';
+		$r['row_class']=($r['failed'] || $r['released'])?'is-danger':'';
+		unset($r['durs'],$r['gaps']);
+		$out[]=$r;
+	}
+	usort($out,function($a,$b){
+		$c=strcmp($a['host'],$b['host']);
+		if($c){return $c;}
+		return (int)$a['cron_id']-(int)$b['cron_id'];
+	});
+	return $out;
+}
+//---------- begin function logsCronLogLineClass ----
+/**
+* @describe css class for a displayed log line
+* @param kind string
+* @return string
+*/
+function logsCronLogLineClass($kind){
+	switch($kind){
+		case 'error':case 'failed':return 'clog-line is-error';
+		case 'warning':case 'released':return 'clog-line is-warning';
+		case 'start':case 'run_now':return 'clog-line is-start';
+		case 'loop':case 'output':return 'clog-line is-muted';
+	}
+	return 'clog-line';
+}
 ?>
