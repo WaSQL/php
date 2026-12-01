@@ -1,0 +1,313 @@
+<view:default>
+<style>
+.fav-wrap{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;}
+.fav-settings{flex:1 1 420px;min-width:0;max-width:640px;}
+.fav-previews{flex:1 1 360px;min-width:0;position:sticky;top:10px;}
+.fav-card{border:1px solid #dbdbdb;border-radius:8px;padding:14px 16px;margin-bottom:14px;background:#fff;}
+.fav-card h3{margin:0 0 10px;font-size:1.05rem;font-weight:700;display:flex;align-items:center;gap:8px;}
+.fav-row{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;align-items:flex-end;}
+.fav-row > div{flex:1 1 140px;min-width:0;}
+.fav-row label{display:block;font-size:.85rem;color:#555;margin-bottom:3px;}
+.fav-row input[type=color]{width:100%;height:36px;padding:2px;border:1px solid #dbdbdb;border-radius:4px;background:#fff;}
+.fav-row input[type=range]{width:100%;}
+.fav-drop{border:2px dashed #b5b5b5;border-radius:8px;padding:18px;text-align:center;cursor:pointer;color:#666;}
+.fav-drop.is-over{border-color:#3e8ed0;background:#eef6fc;}
+.fav-drop img{max-width:96px;max-height:96px;display:block;margin:0 auto 8px;}
+.fav-hint{font-size:.8rem;color:#777;}
+.fav-checker{background:linear-gradient(45deg,#e8e8e8 25%,transparent 25%),linear-gradient(-45deg,#e8e8e8 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e8e8e8 75%),linear-gradient(-45deg,transparent 75%,#e8e8e8 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;}
+.fav-tabs{display:flex;flex-direction:column;gap:8px;margin-bottom:16px;}
+.fav-tabbar{display:flex;align-items:flex-end;padding:8px 8px 0;border-radius:8px 8px 0 0;}
+.fav-tabbar.is-light{background:#dee1e6;}
+.fav-tabbar.is-dark{background:#202124;}
+.fav-tab{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px 8px 0 0;font:13px system-ui,sans-serif;min-width:180px;}
+.fav-tabbar.is-light .fav-tab{background:#fff;color:#202124;}
+.fav-tabbar.is-dark .fav-tab{background:#35363a;color:#e8eaed;}
+.fav-tab canvas{width:16px;height:16px;}
+.fav-tab img{width:16px;height:16px;}
+.fav-phones{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:16px;}
+.fav-phone{flex:1 1 150px;border-radius:14px;padding:16px;display:flex;gap:18px;justify-content:center;}
+.fav-phone.is-ios{background:linear-gradient(160deg,#5b7fa8,#9a6fa3);}
+.fav-phone.is-android{background:linear-gradient(160deg,#2e5e4e,#4b8b6e);}
+.fav-app{display:flex;flex-direction:column;align-items:center;gap:5px;font:11px system-ui,sans-serif;color:#fff;max-width:72px;text-align:center;}
+.fav-app canvas{width:60px;height:60px;}
+.fav-app.is-ios canvas{border-radius:22%;}
+.fav-app.is-round canvas{border-radius:50%;}
+.fav-app.is-squircle canvas{border-radius:28%;}
+.fav-big{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;}
+.fav-big figure{margin:0;text-align:center;font-size:.75rem;color:#666;}
+.fav-big canvas{display:block;border:1px solid #ddd;margin-bottom:4px;}
+.fav-files td,.fav-files th{font-size:.85rem;}
+.fav-snippet{width:100%;min-height:150px;font:12px/1.5 Consolas,monospace;box-sizing:border-box;}
+</style>
+<div class="wadmin-head" style="margin:16px 0;"><span class="icon-star w_success"></span> Favicon Generator</div>
+<div class="w_gray" style="margin-bottom:14px;">Upload one master image (SVG, or a square PNG at least 512px) and get the full modern favicon set: <code>favicon.ico</code>, <code>favicon.svg</code>, <code>favicon-96x96.png</code>, <code>apple-touch-icon.png</code>, the 192/512 web-app icons, <code>site.webmanifest</code> and the HTML to paste into your template. Everything is rendered in your browser, so SVG works without anything extra on the server.</div>
+
+<div class="fav-wrap">
+<div class="fav-settings">
+<form method="post" action="/php/admin.php" id="favicon_form" data-setprocessing="favicon_results" onsubmit="return faviconSubmit(this);">
+	<input type="hidden" name="_menu" value="favicon" />
+	<input type="hidden" name="func" value="generate" />
+	<input type="hidden" name="png16" value="" />
+	<input type="hidden" name="png32" value="" />
+	<input type="hidden" name="png48" value="" />
+	<input type="hidden" name="png96" value="" />
+	<input type="hidden" name="png180" value="" />
+	<input type="hidden" name="png192" value="" />
+	<input type="hidden" name="png512" value="" />
+	<textarea name="svg_source" style="display:none;"></textarea>
+
+	<div class="fav-card">
+		<h3><span class="icon-upload"></span> 1. Master image</h3>
+		<div class="fav-drop" id="favicon_drop" onclick="document.getElementById('favicon_file').click();">
+			<div id="favicon_drop_preview"></div>
+			<div id="favicon_drop_label"><b>Click to choose</b> or drop an image here<br /><span class="fav-hint">SVG, PNG, JPG or WebP. Square works best.</span></div>
+		</div>
+		<input type="file" id="favicon_file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" style="display:none;" />
+		<div id="favicon_master_note" class="fav-hint" style="margin-top:8px;"></div>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="icon-globe"></span> 2. Browser tab <span class="fav-hint" style="font-weight:normal;">favicon.ico, favicon-96x96.png, favicon.svg</span></h3>
+		<div class="fav-row">
+			<div>
+				<label>Background</label>
+				<select name="tab_bgmode" class="wacss_select" data-fav="tab_bgmode" style="width:100%;">
+					<option value="transparent">Transparent</option>
+					<option value="color">Solid color</option>
+				</select>
+			</div>
+			<div><label>Background color</label><input type="color" name="tab_bg" data-fav="tab_bg" value="#ffffff" /></div>
+		</div>
+		<div class="fav-row">
+			<div><label>Margin <span data-fav-out="tab_margin">0</span>%</label><input type="range" name="tab_margin" data-fav="tab_margin" min="0" max="30" value="0" /></div>
+			<div><label>Corner radius <span data-fav-out="tab_radius">0</span>%</label><input type="range" name="tab_radius" data-fav="tab_radius" min="0" max="50" value="0" /></div>
+		</div>
+		<div class="fav-row" id="favicon_svg_opts" style="display:none;">
+			<div>
+				<label>favicon.svg in dark mode</label>
+				<select name="svg_darkmode" class="wacss_select" style="width:100%;">
+					<option value="none">Keep the same colors</option>
+					<option value="invert">Invert colors when the browser is dark</option>
+				</select>
+			</div>
+		</div>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="brand-apple"></span> 3. iPhone / iPad <span class="fav-hint" style="font-weight:normal;">apple-touch-icon.png (180x180)</span></h3>
+		<div class="fav-hint" style="margin-bottom:8px;">iOS ignores transparency (it fills it with black) and rounds the corners itself, so this icon always gets a solid background.</div>
+		<div class="fav-row">
+			<div><label>Background color</label><input type="color" name="apple_bg" data-fav="apple_bg" value="#ffffff" /></div>
+			<div><label>Margin <span data-fav-out="apple_margin">10</span>%</label><input type="range" name="apple_margin" data-fav="apple_margin" min="0" max="30" value="10" /></div>
+		</div>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="brand-android"></span> 4. Android / installed web app <span class="fav-hint" style="font-weight:normal;">site.webmanifest + 192/512 icons</span></h3>
+		<div class="fav-row">
+			<div><label>App name</label><input type="text" class="wacss_input" name="app_name" value="<?=encodeHtml($host);?>" maxlength="100" style="width:100%;box-sizing:border-box;" /></div>
+			<div><label>Short name <span class="fav-hint">(home screen label)</span></label><input type="text" class="wacss_input" name="short_name" value="" maxlength="30" style="width:100%;box-sizing:border-box;" /></div>
+		</div>
+		<div class="fav-row">
+			<div><label>Icon background</label><input type="color" name="manifest_bg" data-fav="manifest_bg" value="#ffffff" /></div>
+			<div><label>Theme color <span class="fav-hint">(browser bar)</span></label><input type="color" name="theme_color" value="#ffffff" /></div>
+			<div>
+				<label>Display</label>
+				<select name="display" class="wacss_select" style="width:100%;">
+					<option value="standalone">standalone</option>
+					<option value="minimal-ui">minimal-ui</option>
+					<option value="fullscreen">fullscreen</option>
+					<option value="browser">browser</option>
+				</select>
+			</div>
+		</div>
+		<div class="fav-row">
+			<div><label>Margin <span data-fav-out="manifest_margin">12</span>%</label><input type="range" name="manifest_margin" data-fav="manifest_margin" min="0" max="30" value="12" /></div>
+			<div>
+				<label class="w_pointer" style="margin-bottom:8px;"><input type="checkbox" name="maskable" value="1" data-fav="maskable" checked /> Maskable <span class="fav-hint">(Android crops it to its own shape; keep the art inside the safe zone, about 10% margin)</span></label>
+			</div>
+		</div>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="icon-gear"></span> 5. Output</h3>
+		<div class="fav-row">
+			<div><label>Served from path</label><input type="text" class="wacss_input" name="path" value="/" style="width:100%;box-sizing:border-box;" /></div>
+			<div><label>Cache-buster <span class="fav-hint">(adds ?v= to links)</span></label><input type="text" class="wacss_input" name="version" value="<?=date('Ymd');?>" style="width:100%;box-sizing:border-box;" /></div>
+		</div>
+		<input type="hidden" name="install" value="0" />
+		<div style="display:flex;gap:10px;flex-wrap:wrap;">
+			<button type="submit" class="wacss_button <?=configValue('admin_color');?>" data-fav-needs-image="1" disabled onclick="this.form.install.value=0;"><span class="icon-star"></span> Generate Favicons</button>
+			<button type="submit" class="wacss_button is-success" data-fav-needs-image="1" disabled onclick="if(!confirm('Generate the favicons and write them into this site\'s web root?\nAny files they replace are backed up first.')){return false;}this.form.install.value=1;"><span class="icon-upload"></span> Generate &amp; Install to this site</button>
+		</div>
+		<div class="fav-hint" style="margin-top:6px;" data-fav-hint-noimage="1">Choose a master image in step 1 to enable these.</div>
+	</div>
+</form>
+<div id="favicon_results"></div>
+</div>
+
+<div class="fav-previews">
+	<div class="fav-card">
+		<h3><span class="icon-eye"></span> Preview</h3>
+		<div class="fav-tabs">
+			<div class="fav-tabbar is-light"><div class="fav-tab"><canvas width="32" height="32" data-fav-preview="tab"></canvas> <span data-fav-name><?=encodeHtml($host);?></span></div></div>
+			<div class="fav-tabbar is-dark"><div class="fav-tab"><canvas width="32" height="32" data-fav-preview="tab"></canvas> <span data-fav-name><?=encodeHtml($host);?></span></div></div>
+		</div>
+		<div class="fav-phones">
+			<div class="fav-phone is-ios">
+				<div class="fav-app is-ios"><canvas width="180" height="180" data-fav-preview="apple"></canvas><span data-fav-short><?=encodeHtml($host);?></span></div>
+			</div>
+			<div class="fav-phone is-android">
+				<div class="fav-app is-round"><canvas width="192" height="192" data-fav-preview="manifest"></canvas><span data-fav-short><?=encodeHtml($host);?></span></div>
+				<div class="fav-app is-squircle"><canvas width="192" height="192" data-fav-preview="manifest"></canvas><span data-fav-short><?=encodeHtml($host);?></span></div>
+			</div>
+		</div>
+		<div class="fav-big">
+			<figure><canvas width="16" height="16" class="fav-checker" data-fav-preview="tab16" style="width:32px;height:32px;image-rendering:pixelated;"></canvas>16px (x2)</figure>
+			<figure><canvas width="32" height="32" class="fav-checker" data-fav-preview="tab" style="width:64px;height:64px;image-rendering:pixelated;"></canvas>32px (x2)</figure>
+			<figure><canvas width="96" height="96" class="fav-checker" data-fav-preview="tab96"></canvas>96px</figure>
+			<figure><canvas width="180" height="180" class="fav-checker" data-fav-preview="apple" style="width:90px;height:90px;"></canvas>180px</figure>
+			<figure><canvas width="512" height="512" class="fav-checker" data-fav-preview="manifest512" style="width:128px;height:128px;"></canvas>512px</figure>
+		</div>
+		<div style="margin-top:10px;" data-fav-hint-noimage="1"><button type="button" class="wacss_button is-small" onclick="document.getElementById('favicon_file').click();"><span class="icon-upload"></span> Choose an image to see the previews</button></div>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="icon-globe"></span> This site</h3>
+		<div class="fav-hint">"Generate &amp; Install to this site" (step 5) writes into <code><?=encodeHtml(strlen($installdir)?$installdir:'(no document root found)');?></code> (plus the "Served from path" you set). Files it replaces are backed up first.</div>
+		<?=renderViewIfElse(count($existing),'existing_files','no_existing_files',$existing);?>
+	</div>
+
+	<div class="fav-card">
+		<h3><span class="icon-search"></span> Check a live site</h3>
+		<form method="post" action="/php/admin.php" data-setprocessing="favicon_check" onsubmit="return wacss.ajaxPost(this,'favicon_check');">
+			<input type="hidden" name="_menu" value="favicon" />
+			<input type="hidden" name="func" value="check" />
+			<div class="fav-row">
+				<div style="flex:1 1 220px;"><input type="text" class="wacss_input" name="url" value="<?=encodeHtml($siteurl);?>" placeholder="https://example.com" required style="width:100%;box-sizing:border-box;" /></div>
+				<div style="flex:0 0 auto;"><button type="submit" class="wacss_button <?=configValue('admin_color');?>"><span class="icon-search"></span> Check</button></div>
+			</div>
+		</form>
+		<div id="favicon_check"></div>
+	</div>
+</div>
+</div>
+<script src="/php/admin/favicon_js.js"></script>
+</view:default>
+
+<view:existing_files>
+<table class="wacss_table is-striped is-narrow fav-files" style="margin-top:8px;width:100%;">
+	<tr><th>Already installed</th><th>Size</th><th>Modified</th></tr>
+	<?=renderEach('existing_file',$params,'file');?>
+</table>
+</view:existing_files>
+
+<view:existing_file>
+<tr><td><?=encodeHtml($file['name']);?></td><td><?=$file['size'];?></td><td><?=$file['modified'];?></td></tr>
+</view:existing_file>
+
+<view:no_existing_files>
+<div class="fav-hint" style="margin-top:8px;">No favicon files are installed there yet.</div>
+</view:no_existing_files>
+
+<view:result>
+<?=renderViewIfElse(isset($favicon['error']),'result_error','result_ok',$favicon);?>
+</view:result>
+
+<view:result_error>
+<div class="fav-card" style="border-color:#f14668;"><span class="icon-warning w_danger"></span> <?=encodeHtml($params['error']);?></div>
+</view:result_error>
+
+<view:result_ok>
+<div class="fav-card" style="border-color:#48c78e;">
+	<h3><span class="icon-mark w_success"></span> Your favicon set is ready</h3>
+	<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+		<a href="/php/admin.php?_menu=favicon&amp;func=download&amp;token=<?=$params['token'];?>" class="wacss_button is-primary"><span class="icon-download"></span> Download zip</a>
+		<form method="post" action="/php/admin.php" style="margin:0;" onsubmit="if(!confirm('Write these favicon files into this site\'s web root? Any files they replace are backed up first.')){return false;}return wacss.ajaxPost(this,'favicon_install');">
+			<input type="hidden" name="_menu" value="favicon" />
+			<input type="hidden" name="func" value="install" />
+			<input type="hidden" name="token" value="<?=$params['token'];?>" />
+			<button type="submit" class="wacss_button is-success"><span class="icon-upload"></span> Install to this site</button>
+		</form>
+	</div>
+	<div id="favicon_install"><?=renderViewIf(isset($params['install']),'install_inline',isset($params['install'])?$params['install']:array());?></div>
+	<table class="wacss_table is-striped is-narrow fav-files" style="width:100%;margin-bottom:12px;">
+		<tr><th>File</th><th>Size</th></tr>
+		<?=renderEach('result_file',$params['files'],'file');?>
+	</table>
+	<label class="w_bold">Paste this into your template's &lt;head&gt;</label>
+	<textarea class="wacss_textarea fav-snippet" id="favicon_snippet" readonly><?=encodeHtml($params['snippet']);?></textarea>
+	<button type="button" class="wacss_button is-small" style="margin-top:6px;" onclick="wacss.copy2Clipboard(document.getElementById('favicon_snippet').value,'Snippet copied');"><span class="icon-copy"></span> Copy snippet</button>
+</div>
+</view:result_ok>
+
+<view:result_file>
+<tr><td><a href="<?=$file['url'];?>" target="_blank" class="w_link"><?=encodeHtml($file['name']);?></a></td><td><?=$file['size'];?></td></tr>
+</view:result_file>
+
+<view:install_result>
+<?=renderViewIfElse(isset($install['error']),'install_error','install_ok',$install);?>
+</view:install_result>
+
+<view:install_inline>
+<?=renderViewIfElse(isset($params['error']),'install_error','install_ok',$params);?>
+</view:install_inline>
+
+<view:install_error>
+<div class="w_danger" style="margin-bottom:10px;"><span class="icon-warning"></span> <?=encodeHtml($params['error']);?></div>
+</view:install_error>
+
+<view:install_ok>
+<div style="margin-bottom:12px;padding:10px;border-radius:6px;background:#effaf5;">
+	<div><span class="icon-mark w_success"></span> Installed <?=count($params['installed']);?> files into <code><?=encodeHtml($params['dir']);?></code></div>
+	<?=renderViewIf(strlen($params['backup']),'install_backup',$params);?>
+	<?=renderEach('install_errline',$params['errors'],'err');?>
+	<div class="fav-hint" style="margin-top:6px;">Last step: paste the snippet below into this site's template &lt;head&gt; (replacing any older icon links), then hard-refresh. Browsers cache favicons aggressively; the ?v= cache-buster helps.</div>
+</div>
+</view:install_ok>
+
+<view:install_backup>
+<div class="fav-hint">Replaced files were backed up to <code><?=encodeHtml($params['backup']);?></code></div>
+</view:install_backup>
+
+<view:install_errline>
+<div class="w_danger"><span class="icon-warning"></span> <?=encodeHtml($err);?></div>
+</view:install_errline>
+
+<view:check_result>
+<?=renderViewIfElse(strlen($check['error']),'check_error','check_ok',$check);?>
+</view:check_result>
+
+<view:check_error>
+<div class="w_danger" style="margin-top:8px;"><span class="icon-warning"></span> <?=encodeHtml($params['error']);?></div>
+</view:check_error>
+
+<view:check_ok>
+<div class="fav-hint" style="margin:8px 0;">Results for <a href="<?=encodeHtml($params['url']);?>" target="_blank" class="w_link"><?=encodeHtml($params['url']);?></a></div>
+<table class="wacss_table is-striped is-narrow fav-files" style="width:100%;">
+	<?=renderEach('check_row',$params['rows'],'row');?>
+</table>
+<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;align-items:flex-end;">
+	<?=renderEach('check_preview',$params['previews'],'pv');?>
+</div>
+</view:check_ok>
+
+<view:check_row>
+<tr valign="top">
+	<td style="width:22px;"><span class="<?=$row['icon'];?>"></span></td>
+	<td class="nowrap"><?=$row['label'];?></td>
+	<td><?=renderViewIfElse(strlen($row['url']),'check_link','check_text',$row);?></td>
+</tr>
+</view:check_row>
+
+<view:check_link>
+<a href="<?=encodeHtml($params['url']);?>" target="_blank" class="w_link"><?=encodeHtml($params['detail']);?></a>
+</view:check_link>
+
+<view:check_text>
+<?=encodeHtml($params['detail']);?>
+</view:check_text>
+
+<view:check_preview>
+<figure style="margin:0;text-align:center;font-size:.75rem;color:#666;"><img src="<?=encodeHtml($pv['url']);?>" alt="" class="fav-checker" style="width:48px;height:48px;object-fit:contain;display:block;margin:0 auto 4px;border:1px solid #ddd;" /><?=encodeHtml($pv['label']);?></figure>
+</view:check_preview>
