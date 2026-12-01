@@ -61,6 +61,17 @@
 			}
 			return;
 		break;
+		case 'cronlog':
+			//cron scheduler/worker log, filtered to one domain (default: the one we are on) with stat tiles
+			$cronlog=logsCronLogLoad($_REQUEST['name'] ?? '',$_REQUEST['host'] ?? '',$_REQUEST['cron_id'] ?? '',$_REQUEST['only'] ?? '');
+			if(!empty($_REQUEST['refresh'])){
+				setView('cronlog_content',1);
+			}
+			else{
+				setView('cronlog',1);
+			}
+			return;
+		break;
 		case 'filter':
 			$tail['name']=$_REQUEST['name'];
 			$tail['filter']=$_REQUEST['filter'];

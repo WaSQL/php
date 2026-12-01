@@ -310,3 +310,171 @@
 
 
 
+
+<!-- ==================== Cron log viewer (func=cronlog) ==================== -->
+<view:cronlog>
+<style>
+.clog-wrap{width:min(1250px,94vw);}
+.clog-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;}
+.clog-bar .wacss_select{width:auto;}
+.clog-bar .clog-spacer{flex:1;}
+.clog-meta{font-size:.8rem;color:#888;margin-bottom:10px;}
+.clog-tiles{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;}
+.clog-tile{flex:1 1 140px;margin:0;padding:10px 12px;}
+.clog-tile-label{font-size:.72rem;color:#888;text-transform:uppercase;letter-spacing:.03em;}
+.clog-tile-num{font-size:1.5rem;font-weight:700;line-height:1.3;}
+.clog-tile-sub{font-size:.75rem;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.clog-tile.is-link{cursor:pointer;transition:box-shadow .15s,transform .15s;}
+.clog-tile.is-link:hover{box-shadow:0 2px 10px rgba(0,0,0,.15);transform:translateY(-1px);}
+.clog-tile.is-link .clog-tile-label:after{content:"\203A";float:right;color:#bbb;font-size:1rem;line-height:.8;}
+.clog-bad{color:#c0392b;}
+.clog-warn{color:#b9770e;}
+.clog-good{color:#1e7b34;}
+.clog-badge{display:inline-block;padding:1px 7px;border-radius:9px;font-size:.72rem;font-weight:600;background:#e8e8e8;color:#444;white-space:nowrap;}
+.clog-badge.is-danger{background:#fbe3e1;color:#b3261e;}
+.clog-badge.is-info{background:#e1ecfb;color:#1d4f91;}
+.clog-cols{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;}
+.clog-cols > .clog-crons{flex:1 1 380px;min-width:0;}
+.clog-cols > .clog-lines-col{flex:2 1 520px;min-width:0;}
+.clog-h{font-weight:600;margin:4px 0 6px 0;}
+.clog-scroll{max-height:56vh;overflow:auto;}
+.clog-crons table{width:100%;font-size:.82rem;}
+.clog-crons tr.is-danger td{background:#fdf1f0;}
+.clog-num{text-align:right;white-space:nowrap;}
+.clog-link{cursor:pointer;color:#1d4f91;}
+.clog-link:hover{text-decoration:underline;}
+.clog-lines{background:#272f36;color:#d8dde2;padding:8px 6px;font-size:.8rem;font-family:monospace;max-height:56vh;overflow:auto;}
+.clog-line{padding:1px 2px;white-space:pre-wrap;word-break:break-all;border-left:3px solid transparent;}
+.clog-line.is-error{color:#ff8a80;border-left-color:#ff5252;}
+.clog-line.is-warning{color:#ffd180;border-left-color:#ffab40;}
+.clog-line.is-start{color:#b9f6ca;}
+.clog-line.is-muted{color:#8a96a3;}
+.clog-line .clog-host{color:#82b1ff;}
+#cronlog_progress{height:20px;}
+</style>
+<div class="clog-wrap" id="cronlog_div"><?=renderView('cronlog_content',$cronlog,'cronlog');?></div>
+</view:cronlog>
+
+<view:cronlog_content>
+<div class="clog-bar">
+	<span class="icon-globe w_gray"></span>
+	<select class="wacss_select" title="Domain" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-only="<?=$cronlog['only'];?>" data-setprocessing="cronlog_progress" onchange="this.dataset.host=this.value;wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);">
+		<?=renderEach('cronlog_host_option',$cronlog['hosts'],'opt');?>
+		<option value="all" <?=$cronlog['host']=='all'?'selected':'';?>>-- All domains --</option>
+	</select>
+	<label class="w_pointer" style="font-size:.85rem;"><input type="checkbox" <?=$cronlog['only']=='issues'?'checked':'';?> data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-setprocessing="cronlog_progress" onclick="this.dataset.only=this.checked?'issues':'';wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);" /> Issues only</label>
+	<?=renderViewIf(strlen($cronlog['cron_id']),'cronlog_cron_chip',$cronlog,'cronlog');?>
+	<div id="cronlog_progress"></div>
+	<span class="clog-spacer"></span>
+	<a href="#" class="w_link" style="font-size:.85rem;" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['other_name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="<?=$cronlog['only'];?>" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);return false;" title="Same domain, other log"><span class="icon-file-txt"></span> <?=$cronlog['other_title'];?> log</a>
+	<span class="icon-refresh w_pointer" title="Refresh" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="<?=$cronlog['only'];?>" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"></span>
+</div>
+<?=renderViewIfElse($cronlog['exists'],'cronlog_body','cronlog_missing',$cronlog,'cronlog');?>
+</view:cronlog_content>
+
+<view:cronlog_host_option>
+<option value="<?=encodeHtml($opt['host']);?>" <?=$opt['selected'];?>><?=encodeHtml($opt['host']);?> (<?=number_format($opt['count']);?>)</option>
+</view:cronlog_host_option>
+
+<view:cronlog_cron_chip>
+<span class="clog-badge is-info">cron #<?=$cronlog['cron_id'];?> <span class="icon-close w_pointer" title="Show all crons" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-only="<?=$cronlog['only'];?>" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"></span></span>
+</view:cronlog_cron_chip>
+
+<view:cronlog_missing>
+<div class="w_danger" style="padding:10px;"><span class="icon-warning"></span> No log found at <?=encodeHtml($cronlog['file']);?></div>
+</view:cronlog_missing>
+
+<view:cronlog_body>
+<div class="clog-meta">
+	<?=encodeHtml($cronlog['file']);?> &middot; <?=$cronlog['size_verbose'];?> &middot; updated <span class="<?=$cronlog['stale']?'clog-bad':'';?>"><?=$cronlog['age_verbose'];?> ago</span><?=$cronlog['stale']?' <span class="clog-badge is-danger">not written in 5+ min - is cron running?</span>':'';?>
+	&middot; covers <?=encodeHtml($cronlog['first']);?> to <?=encodeHtml($cronlog['last']);?>
+	<?=$cronlog['dupes']?' &middot; '.number_format($cronlog['dupes']).' duplicate lines hidden':'';?>
+	<?=renderViewIf($cronlog['stats']['unattributed'] > 0 && $cronlog['host']!='all','cronlog_unattributed',$cronlog,'cronlog');?>
+</div>
+<?=renderViewIfElse($cronlog['is_worker'],'cronlog_worker_tiles','cronlog_scheduler_tiles',$cronlog,'cronlog');?>
+<div class="clog-cols">
+	<div class="clog-crons">
+		<div class="clog-h">By cron</div>
+		<div class="clog-scroll">
+			<?=renderViewIfElse($cronlog['is_worker'],'cronlog_worker_table','cronlog_scheduler_table',$cronlog,'cronlog');?>
+		</div>
+	</div>
+	<div class="clog-lines-col">
+		<div class="clog-h">Log lines <span class="w_gray w_smaller">(newest first, <?=number_format(min(750,$cronlog['line_count']));?> of <?=number_format($cronlog['line_count']);?>)</span></div>
+		<div class="clog-lines"><?=count($cronlog['lines'])?renderEach('cronlog_line',$cronlog['lines'],'line'):'<div class="clog-line is-muted">No matching lines.</div>';?></div>
+	</div>
+</div>
+</view:cronlog_body>
+
+<view:cronlog_unattributed>
+&middot; <a href="#" class="clog-bad" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="all" data-only="issues" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);return false;" title="Problems that could not be tied to a domain"><?=number_format($cronlog['stats']['unattributed']);?> issues not tied to any domain</a>
+</view:cronlog_unattributed>
+
+<view:cronlog_worker_tiles>
+<div class="clog-tiles">
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-play w_success"></span> Jobs run</div><div class="clog-tile-num"><?=number_format($cronlog['stats']['jobs']);?></div><div class="clog-tile-sub"><?=number_format($cronlog['stats']['jobs_hour']);?> in last hour &middot; <?=number_format($cronlog['stats']['crons']);?> crons</div></div>
+	<div class="wadmin-card clog-tile is-link" title="Show the issues" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="issues" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><div class="clog-tile-label"><span class="icon-warning w_danger"></span> Failed</div><div class="clog-tile-num <?=$cronlog['stats']['failed']?'clog-bad':'clog-good';?>"><?=number_format($cronlog['stats']['failed']);?></div><div class="clog-tile-sub">non-zero exit code</div></div>
+	<div class="wadmin-card clog-tile is-link" title="Show the issues" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="issues" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><div class="clog-tile-label"><span class="icon-unlock w_warning"></span> Unfinished</div><div class="clog-tile-num <?=$cronlog['stats']['released']?'clog-warn':'clog-good';?>"><?=number_format($cronlog['stats']['released']);?></div><div class="clog-tile-sub">exited before releasing the cron</div></div>
+	<div class="wadmin-card clog-tile is-link" title="Show the issues" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="issues" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><div class="clog-tile-label"><span class="icon-bug w_danger"></span> PHP errors</div><div class="clog-tile-num <?=$cronlog['stats']['errors']?'clog-bad':($cronlog['stats']['warnings']?'clog-warn':'clog-good');?>"><?=number_format($cronlog['stats']['errors']+$cronlog['stats']['warnings']);?></div><div class="clog-tile-sub"><?=number_format($cronlog['stats']['errors']);?> errors &middot; <?=number_format($cronlog['stats']['warnings']);?> warnings</div></div>
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-clock w_info"></span> Avg runtime</div><div class="clog-tile-num"><?=$cronlog['stats']['avg'];?>s</div><div class="clog-tile-sub" title="<?=encodeHtml($cronlog['stats']['max_name']);?>">max <?=$cronlog['stats']['max'];?>s <?=encodeHtml($cronlog['stats']['max_name']);?></div></div>
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-refresh w_gray"></span> Last activity</div><div class="clog-tile-num <?=$cronlog['stats']['last_age_secs']>3600?'clog-warn':'';?>"><?=strlen($cronlog['stats']['last_age'])?$cronlog['stats']['last_age']:'never';?></div><div class="clog-tile-sub"><?=encodeHtml($cronlog['stats']['last']);?></div></div>
+</div>
+</view:cronlog_worker_tiles>
+
+<view:cronlog_scheduler_tiles>
+<div class="clog-tiles">
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-play w_success"></span> Crons triggered</div><div class="clog-tile-num"><?=number_format($cronlog['stats']['triggers']);?></div><div class="clog-tile-sub"><?=number_format($cronlog['stats']['triggers_hour']);?> in last hour</div></div>
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-list w_info"></span> Distinct crons</div><div class="clog-tile-num"><?=number_format($cronlog['stats']['crons']);?></div><div class="clog-tile-sub">set to run_now</div></div>
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-refresh w_gray"></span> Scheduler passes</div><div class="clog-tile-num"><?=number_format($cronlog['stats']['loops']);?></div><div class="clog-tile-sub"><?=number_format($cronlog['stats']['loops_busy']);?> found work</div></div>
+	<div class="wadmin-card clog-tile is-link" title="Show the issues" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$cronlog['name'];?>" data-host="<?=encodeHtml($cronlog['host']);?>" data-cron_id="<?=$cronlog['cron_id'];?>" data-only="issues" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><div class="clog-tile-label"><span class="icon-warning w_danger"></span> Errors</div><div class="clog-tile-num <?=($cronlog['stats']['errors']+$cronlog['stats']['warnings'])?'clog-bad':'clog-good';?>"><?=number_format($cronlog['stats']['errors']+$cronlog['stats']['warnings']);?></div><div class="clog-tile-sub">connect failures, PHP errors</div></div>
+	<div class="wadmin-card clog-tile"><div class="clog-tile-label"><span class="icon-clock w_info"></span> Last trigger</div><div class="clog-tile-num <?=$cronlog['stats']['last_age_secs']>3600?'clog-warn':'';?>"><?=strlen($cronlog['stats']['last_age'])?$cronlog['stats']['last_age']:'never';?></div><div class="clog-tile-sub"><?=encodeHtml($cronlog['stats']['last']);?></div></div>
+</div>
+</view:cronlog_scheduler_tiles>
+
+<view:cronlog_worker_table>
+<table class="wacss_table is-striped is-sticky is-narrow">
+	<thead><tr><?=$cronlog['host']=='all'?'<th>Domain</th>':'';?><th>ID</th><th>Cron</th><th class="clog-num">Runs</th><th class="clog-num">Every</th><th class="clog-num">Avg</th><th class="clog-num">Max</th><th class="clog-num">Failed</th><th class="clog-num" title="exited without finishing">Unfin.</th><th>Last</th></tr></thead>
+	<tbody><?=count($cronlog['crons'])?renderEach('cronlog_worker_row',$cronlog['crons'],'row'):'<tr><td colspan="10" class="w_gray">No cron runs for this domain in the log.</td></tr>';?></tbody>
+</table>
+</view:cronlog_worker_table>
+
+<view:cronlog_worker_row>
+<tr class="<?=$row['row_class'];?>">
+	<?=renderViewIf($row['show_domain'],'cronlog_domain_cell',$row,'row');?>
+	<td class="clog-num"><?=$row['cron_id'];?></td>
+	<td><span class="clog-link" title="Show only this cron" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$row['log'];?>" data-host="<?=encodeHtml($row['filter_host']);?>" data-cron_id="<?=$row['cron_id'];?>" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><?=encodeHtml($row['cron_name']);?></span></td>
+	<td class="clog-num"><?=number_format($row['runs']);?></td>
+	<td class="clog-num"><?=$row['every'];?></td>
+	<td class="clog-num"><?=strlen($row['avg'])?$row['avg'].'s':'';?></td>
+	<td class="clog-num"><?=$row['max'];?>s</td>
+	<td class="clog-num <?=$row['failed']?'clog-bad':'';?>"><?=number_format($row['failed']);?></td>
+	<td class="clog-num <?=$row['released']?'clog-warn':'';?>"><?=number_format($row['released']);?></td>
+	<td class="w_nowrap"><?=encodeHtml(substr($row['last'],11));?></td>
+</tr>
+</view:cronlog_worker_row>
+
+<view:cronlog_scheduler_table>
+<table class="wacss_table is-striped is-sticky is-narrow">
+	<thead><tr><?=$cronlog['host']=='all'?'<th>Domain</th>':'';?><th>ID</th><th>Cron</th><th class="clog-num">Triggered</th><th class="clog-num">Every</th><th>Last</th></tr></thead>
+	<tbody><?=count($cronlog['crons'])?renderEach('cronlog_scheduler_row',$cronlog['crons'],'row'):'<tr><td colspan="6" class="w_gray">No crons triggered for this domain in the log.</td></tr>';?></tbody>
+</table>
+</view:cronlog_scheduler_table>
+
+<view:cronlog_scheduler_row>
+<tr>
+	<?=renderViewIf($row['show_domain'],'cronlog_domain_cell',$row,'row');?>
+	<td class="clog-num"><?=$row['cron_id'];?></td>
+	<td><span class="clog-link" title="Show only this cron" data-_menu="logs" data-func="cronlog" data-refresh="1" data-name="<?=$row['log'];?>" data-host="<?=encodeHtml($row['filter_host']);?>" data-cron_id="<?=$row['cron_id'];?>" data-setprocessing="cronlog_progress" onclick="wacss.ajaxGet('/php/admin.php','cronlog_div',this.dataset);"><?=encodeHtml($row['cron_name']);?></span></td>
+	<td class="clog-num"><?=number_format($row['runs']);?></td>
+	<td class="clog-num"><?=$row['every'];?></td>
+	<td class="w_nowrap"><?=encodeHtml(substr($row['last'],11));?></td>
+</tr>
+</view:cronlog_scheduler_row>
+
+<view:cronlog_domain_cell>
+<td class="w_nowrap" style="font-size:.78rem;"><?=encodeHtml($row['host']);?></td>
+</view:cronlog_domain_cell>
+
+<view:cronlog_line>
+<div class="<?=$line['line_class'];?>"><?=strlen($line['show_host'])?'<span class="clog-host">['.encodeHtml($line['show_host']).']</span> ':'';?><?=encodeHtml($line['text']);?></div>
+</view:cronlog_line>

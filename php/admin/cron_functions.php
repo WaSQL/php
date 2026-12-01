@@ -258,14 +258,14 @@ function cronList(){
 				'icon'=>'icon-file-txt w_orange',
 				'title'=>'view Cron Scheduler log',
 				'class'=>'btn w_white',
-				'onclick'=>"return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'tail','name':'cron_scheduler',title:'Cron Scheduler Log'});",
+				'onclick'=>"return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'cronlog','name':'cron_scheduler',title:'Cron Scheduler Log'});",
 			),
 			array(
 				'name'=>'',
 				'icon'=>'icon-file-txt w_green',
 				'title'=>'view Cron Worker log',
 				'class'=>'btn w_white',
-				'onclick'=>"return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'tail','name':'cron_worker',title:'Cron Worker Log'});",
+				'onclick'=>"return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'cronlog','name':'cron_worker',title:'Cron Worker Log'});",
 			),
 			array(
 				'name'=>'',
@@ -459,9 +459,9 @@ function cronListExtra($recs){
 			<input type="checkbox" data-type="checkbox" class="w_gray align-center"  style="margin-left:10px;margin-right:0px;align-self:center;" data-groupname="{$rec['groupname']}" name="cronid[]" value="{$id}" />
 			<a style="margin-left:10px;align-self:center;" href="#" class="w_right w_link w_block" onclick="return cronModal('edit','{$id}',this.title);" title="Edit Cron"><span class="icon-edit"></span></a>
 
-			<a style="margin-left:10px;align-self:center;" href="#" class="w_right w_link w_block" onclick="return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'filter','name':'cron_scheduler',filter:'cron_id:{$id}',title:'Scheduler Log Entries'});" title="View Scheduler Log Entries"><span class="icon-file-txt w_orange"></span></a>
+			<a style="margin-left:10px;align-self:center;" href="#" class="w_right w_link w_block" onclick="return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'cronlog','name':'cron_scheduler',cron_id:'{$id}',title:'Scheduler Log Entries'});" title="View Scheduler Log Entries"><span class="icon-file-txt w_orange"></span></a>
 
-			<a style="margin-left:10px;align-self:center;" href="#" class="w_right w_link w_block" onclick="return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'filter','name':'cron_worker',filter:'cron_id:{$id}',title:'Worker Log Entries'});" title="View Worker Log Entries"><span class="icon-file-txt w_green"></span></a>
+			<a style="margin-left:10px;align-self:center;" href="#" class="w_right w_link w_block" onclick="return wacss.ajaxGet('/php/admin.php','modal',{setprocessing:0,_menu:'logs',func:'cronlog','name':'cron_worker',cron_id:'{$id}',title:'Worker Log Entries'});" title="View Worker Log Entries"><span class="icon-file-txt w_green"></span></a>
 
 			<a style="margin-left:10px;align-self:center;" href="#" onclick="return cronModal('details','{$id}',this.title);" class="w_bigger" title="Cron Details - {$name}"><span class="icon-info-circled  w_gray"></span></a>
 		</div>
