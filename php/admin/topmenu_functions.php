@@ -173,31 +173,31 @@ function topmenuGetColorClass(){
  */
 function topmenuRenderTableGroupMenu($tables, $counts){
 	if(!is_array($tables) || empty($tables)){
-		return '<li><a href="/php/admin.php?_menu=tables"><span class="icon-list"></span> No tables found</a></li>';
+		return '<li><a href="/php/admin.php?_menu=tables"><span class="icon-list" aria-hidden="true"></span> No tables found</a></li>';
 	}
 	$rtn = '';
 	foreach($tables as $groupName => $groupTables){
 		$groupEsc = encodeHtml($groupName);
 		$cnt = isset($counts[$groupName]) ? $counts[$groupName] : count($groupTables);
-		$rtn .= '<li class="topmenu-has-sub"><a href="#group_' . $groupEsc . '" class="dropdown topmenu-sub-trigger" onclick="return false;">';
-		$rtn .= '<span class="icon-group"></span> <span class="topmenu-label-text">' . $groupEsc . ' Tables</span>';
+		$rtn .= '<li class="topmenu-has-sub"><a href="#group_' . $groupEsc . '" class="dropdown topmenu-sub-trigger" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">';
+		$rtn .= '<span class="icon-group" aria-hidden="true"></span> <span class="topmenu-label-text">' . $groupEsc . ' Tables</span>';
 		$rtn .= '<span class="topmenu-badge">' . $cnt . '</span></a>';
 		$rtn .= '<ul class="topmenu-scrollable">';
 		foreach($groupTables as $table){
 			$tableEsc = encodeHtml($table);
-			$rtn .= '<li class="topmenu-has-sub"><a href="/php/admin.php?_menu=list&amp;_table_=' . urlencode($table) . '" class="dropdown topmenu-sub-trigger">';
-			$rtn .= '<span class="icon-table"></span> <span class="topmenu-label-text">' . $tableEsc . '</span></a>';
+			$rtn .= '<li class="topmenu-has-sub"><a href="/php/admin.php?_menu=list&amp;_table_=' . urlencode($table) . '" class="dropdown topmenu-sub-trigger" aria-haspopup="true" aria-expanded="false">';
+			$rtn .= '<span class="icon-table" aria-hidden="true"></span> <span class="topmenu-label-text">' . $tableEsc . '</span></a>';
 			$rtn .= '<ul class="topmenu-actions-menu">';
-			$rtn .= '<li class="topmenu-header"><span class="icon-table"></span> ' . $tableEsc . '</li>';
-			$rtn .= '<li><hr /></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=list&amp;_table_=' . urlencode($table) . '"><span class="icon-list"></span> List Records</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=add&amp;_table_=' . urlencode($table) . '"><span class="icon-plus"></span> Add New Record</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=properties&amp;_table_=' . urlencode($table) . '"><span class="icon-table-add"></span> Table Properties</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=indexes&amp;_table_=' . urlencode($table) . '"><span class="icon-optimize"></span> Show Indexes</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=add&amp;_table_=_models&amp;name=' . urlencode($table) . '"><span class="icon-toggle-on"></span> Triggers</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=backup&amp;_table_=' . urlencode($table) . '"><span class="icon-save"></span> Backup Table</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=truncate&amp;_table_=' . urlencode($table) . '" onclick="return confirm(\'PLEASE READ THIS CAREFULLY!\\n\\nPURGE ALL RECORDS?\\nTable: ' . $tableEsc . '\\nAction: Truncate (Irreversible)\\n\\nClick OK to confirm.\');"><span class="icon-blank"></span> Truncate Table</a></li>';
-			$rtn .= '<li><a href="/php/admin.php?_menu=drop&amp;_table_=' . urlencode($table) . '" onclick="return confirm(\'PLEASE READ THIS CAREFULLY!\\n\\nDELETE TABLE PERMANENTLY?\\nTable: ' . $tableEsc . '\\nAction: Drop (Irreversible)\\n\\nClick OK to confirm.\');"><span class="icon-erase"></span> Delete Table</a></li>';
+			$rtn .= '<li class="topmenu-header" role="presentation"><span class="icon-table" aria-hidden="true"></span> ' . $tableEsc . '</li>';
+			$rtn .= '<li role="separator"><hr aria-hidden="true" /></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=list&amp;_table_=' . urlencode($table) . '"><span class="icon-list" aria-hidden="true"></span> List Records</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=add&amp;_table_=' . urlencode($table) . '"><span class="icon-plus" aria-hidden="true"></span> Add New Record</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=properties&amp;_table_=' . urlencode($table) . '"><span class="icon-table-add" aria-hidden="true"></span> Table Properties</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=indexes&amp;_table_=' . urlencode($table) . '"><span class="icon-optimize" aria-hidden="true"></span> Show Indexes</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=add&amp;_table_=_models&amp;name=' . urlencode($table) . '"><span class="icon-toggle-on" aria-hidden="true"></span> Triggers</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=backup&amp;_table_=' . urlencode($table) . '"><span class="icon-save" aria-hidden="true"></span> Backup Table</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=truncate&amp;_table_=' . urlencode($table) . '" onclick="return confirm(\'PLEASE READ THIS CAREFULLY!\\n\\nPURGE ALL RECORDS?\\nTable: ' . $tableEsc . '\\nAction: Truncate (Irreversible)\\n\\nClick OK to confirm.\');"><span class="icon-blank" aria-hidden="true"></span> Truncate Table</a></li>';
+			$rtn .= '<li><a href="/php/admin.php?_menu=drop&amp;_table_=' . urlencode($table) . '" onclick="return confirm(\'PLEASE READ THIS CAREFULLY!\\n\\nDELETE TABLE PERMANENTLY?\\nTable: ' . $tableEsc . '\\nAction: Drop (Irreversible)\\n\\nClick OK to confirm.\');"><span class="icon-erase" aria-hidden="true"></span> Delete Table</a></li>';
 			$rtn .= '</ul>';
 			$rtn .= '</li>';
 		}

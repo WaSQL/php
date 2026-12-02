@@ -373,6 +373,21 @@
 #admin_menu.is-active .topmenu-burger span:nth-child(2) { opacity: 0; }
 #admin_menu.is-active .topmenu-burger span:nth-child(3) { transform: translateX(-50%) translateY(-5px) rotate(-45deg); }
 
+/* Accessibility: visible focus + keyboard-opened menus (desktop; mobile uses the is-open accordion) */
+#admin_menu a:focus-visible, #admin_menu button:focus-visible {
+	outline: 2px solid var(--wa-accent);
+	outline-offset: -2px;
+}
+#admin_menu .topmenu-nav > li > a.topmenu-trigger:focus-visible { background: var(--wa-nav-overlay-2); outline-color: var(--wa-nav-ink); }
+@media screen and (min-width: 1024px) {
+	#admin_menu .topmenu-nav > li.is-open > ul.topmenu-dropdown { display: block; }
+	#admin_menu .topmenu-has-sub.is-open > ul { display: block; }
+	#admin_menu .topmenu-nav > li.is-open > a.dropdown::after { transform: translateY(1px) rotate(-135deg); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+	#admin_menu *, #admin_menu *::before, #admin_menu *::after { animation: none !important; transition: none !important; }
+}
+
 @keyframes topmenuFadeIn {
 	from { opacity: 0; transform: translateY(-4px); }
 	to   { opacity: 1; transform: translateY(0); }
@@ -452,34 +467,34 @@
 }
 </style>
 
-<nav class="wacss_navbar w_noprint <?=$admin_color_class;?>" id="admin_menu" data-color="<?=$admin_color_class;?>">
+<nav class="wacss_navbar w_noprint <?=$admin_color_class;?>" id="admin_menu" aria-label="WaSQL administration" data-color="<?=$admin_color_class;?>">
 	<div class="topmenu-bar-inner">
 		<!-- Left Navigation Group -->
-		<div class="topmenu-left-wrap">
-			<ul class="topmenu-nav left">
+		<div class="topmenu-left-wrap" id="admin_menu_panel">
+			<ul class="topmenu-nav left" aria-label="Admin sections">
 				<!-- Brand Logo Dropdown -->
 				<li class="topmenu-brand-item">
-					<a href="#wasql" class="topmenu-trigger dropdown" onclick="return false;" title="WaSQL Management">
-						<img src="/wfiles/wasql_admin.png" alt="WaSQL Admin" class="topmenu-logo-img" />
+					<a href="#wasql" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false" title="WaSQL Management" aria-label="WaSQL Management">
+						<img src="/wfiles/wasql_admin.png" alt="" class="topmenu-logo-img" />
 					</a>
 					<ul class="topmenu-dropdown">
-						<li class="topmenu-header"><span class="icon-wasql-about"></span> WaSQL Framework</li>
-						<li><a href="/php/admin.php?_menu=about"><span class="icon-wasql-about"></span> About WaSQL</a></li>
-						<li><a href="/php/admin.php?_menu=manual"><span class="icon-wasql-doc"></span> Documentation &amp; Manual</a></li>
-						<li><a href="/php/admin.php?_menu=config"><span class="icon-wasql-config"></span> Configuration</a></li>
-						<li><a href="/php/admin.php?_menu=update_wasql" data-confirm="Update WaSQL? Are you sure?" onclick="return confirm(this.dataset.confirm);"><span class="icon-git"></span> Update WaSQL</a></li>
-						<li><a href="/php/admin.php?_menu=appstore"><span class="material-storefront"></span> App Store</a></li>
-						<li><hr /></li>
-						<li class="topmenu-header"><span class="icon-tools"></span> Diagnostics &amp; Cache</li>
-						<li><a href="/php/admin.php?_menu=dashboard"><span class="icon-th-thumb-empty"></span> Table Statistics</a></li>
-						<li><a href="/php/admin.php?_menu=clearmin" title="Clear minify cache" onclick="return wacss.ajaxGet('/php/admin.php','modal',{_menu:'clearmin',cp_color:'<?=$admin_color_class;?>'});"><span class="icon-erase"></span> Clear Minify Cache</a></li>
-						<li><a href="/php/admin.php?_menu=translate"><span class="icon-translate"></span> Translate Manager</a></li>
-						<li><hr /></li>
-						<li class="topmenu-header"><span class="icon-settings"></span> System Maintenance</li>
-						<li><a href="/php/admin.php?_menu=test"><span class="icon-mark"></span> WaSQL Tests</a></li>
-						<li><a href="/php/admin.php?_menu=rebuild" onclick="return confirm('Rebuild WaSQL System Tables?');"><span class="icon-table"></span> Rebuild Tables</a></li>
-						<li><a href="/php/admin.php?_menu=tempfiles"><span class="icon-file-code"></span> Manage Temp Files</a></li>
-						<li><a href="/php/admin.php?_menu=firewall"><span class="icon-lock"></span> Blocked IPs Firewall</a></li>
+						<li class="topmenu-header" role="presentation"><span class="icon-wasql-about" aria-hidden="true"></span> WaSQL Framework</li>
+						<li><a href="/php/admin.php?_menu=about"><span class="icon-wasql-about" aria-hidden="true"></span> About WaSQL</a></li>
+						<li><a href="/php/admin.php?_menu=manual"><span class="icon-wasql-doc" aria-hidden="true"></span> Documentation &amp; Manual</a></li>
+						<li><a href="/php/admin.php?_menu=config"><span class="icon-wasql-config" aria-hidden="true"></span> Configuration</a></li>
+						<li><a href="/php/admin.php?_menu=update_wasql" data-confirm="Update WaSQL? Are you sure?" onclick="return confirm(this.dataset.confirm);"><span class="icon-git" aria-hidden="true"></span> Update WaSQL</a></li>
+						<li><a href="/php/admin.php?_menu=appstore"><span class="material-storefront" aria-hidden="true"></span> App Store</a></li>
+						<li role="separator"><hr aria-hidden="true" /></li>
+						<li class="topmenu-header" role="presentation"><span class="icon-tools" aria-hidden="true"></span> Diagnostics &amp; Cache</li>
+						<li><a href="/php/admin.php?_menu=dashboard"><span class="icon-th-thumb-empty" aria-hidden="true"></span> Table Statistics</a></li>
+						<li><a href="/php/admin.php?_menu=clearmin" title="Clear minify cache" onclick="return wacss.ajaxGet('/php/admin.php','modal',{_menu:'clearmin',cp_color:'<?=$admin_color_class;?>'});"><span class="icon-erase" aria-hidden="true"></span> Clear Minify Cache</a></li>
+						<li><a href="/php/admin.php?_menu=translate"><span class="icon-translate" aria-hidden="true"></span> Translate Manager</a></li>
+						<li role="separator"><hr aria-hidden="true" /></li>
+						<li class="topmenu-header" role="presentation"><span class="icon-settings" aria-hidden="true"></span> System Maintenance</li>
+						<li><a href="/php/admin.php?_menu=test"><span class="icon-mark" aria-hidden="true"></span> WaSQL Tests</a></li>
+						<li><a href="/php/admin.php?_menu=rebuild" onclick="return confirm('Rebuild WaSQL System Tables?');"><span class="icon-table" aria-hidden="true"></span> Rebuild Tables</a></li>
+						<li><a href="/php/admin.php?_menu=tempfiles"><span class="icon-file-code" aria-hidden="true"></span> Manage Temp Files</a></li>
+						<li><a href="/php/admin.php?_menu=firewall"><span class="icon-lock" aria-hidden="true"></span> Blocked IPs Firewall</a></li>
 					</ul>
 				</li>
 
@@ -492,7 +507,7 @@
 			<?=renderViewIf(isAdmin(), 'admin_menu_right');?>
 
 			<!-- Mobile Burger Button -->
-			<button class="topmenu-burger wacss_navbar-burger" aria-label="Toggle navigation menu" aria-expanded="false" type="button">
+			<button class="topmenu-burger wacss_navbar-burger" aria-label="Toggle navigation menu" aria-controls="admin_menu_panel" aria-expanded="false" type="button">
 				<span></span>
 				<span></span>
 				<span></span>
@@ -550,6 +565,115 @@
 			})(actionHosts[h]);
 		}
 
+				// ---- Accessibility: aria-expanded sync + keyboard navigation ----
+		function isMobile(){ return window.innerWidth <= 1023; }
+		function triggerOf(li){ return li ? li.querySelector(':scope > a[aria-haspopup]') : null; }
+		function syncAria(li){
+			var t = triggerOf(li);
+			if(!t){ return; }
+			var open = li.classList.contains('is-open') || (!isMobile() && li.matches(':hover'));
+			t.setAttribute('aria-expanded', open ? 'true' : 'false');
+		}
+		function syncAll(){
+			var lis = menu.querySelectorAll('li');
+			for(var i = 0; i < lis.length; i++){ syncAria(lis[i]); }
+		}
+		function closeAll(){
+			var open = menu.querySelectorAll('.is-open');
+			for(var i = 0; i < open.length; i++){ open[i].classList.remove('is-open'); }
+			syncAll();
+		}
+		function itemsOf(li){
+			var ul = li.querySelector(':scope > ul');
+			if(!ul){ return []; }
+			return Array.prototype.slice.call(ul.querySelectorAll('a[href]')).filter(function(a){
+				var p = a.parentElement.parentElement;
+				return p === ul || (p.classList.contains('topmenu-scrollable') && p.parentElement === ul);
+			});
+		}
+		function openMenu(li, focusFirst){
+			if(!isMobile()){
+				var sibs = li.parentElement.querySelectorAll(':scope > li.is-open');
+				for(var s = 0; s < sibs.length; s++){ if(sibs[s] !== li){ sibs[s].classList.remove('is-open'); } }
+				li.classList.add('is-open');
+			}
+			syncAll();
+			if(focusFirst){
+				var items = itemsOf(li);
+				if(items.length){ items[0].focus(); }
+			}
+		}
+		menu.addEventListener('mouseover', syncAll);
+		menu.addEventListener('mouseout', function(){ setTimeout(syncAll, 0); });
+		menu.addEventListener('click', function(){ setTimeout(syncAll, 0); });
+		menu.addEventListener('focusin', function(e){
+			if(isMobile()){ return; }
+			var t = e.target;
+			if(!t.matches || !t.matches(':focus-visible')){ return; }
+			var li = t.closest('li');
+			var chain = [];
+			while(li && menu.contains(li)){ chain.push(li); li = li.parentElement ? li.parentElement.closest('li') : null; }
+			var current = menu.querySelectorAll('li.is-open');
+			for(var c = 0; c < current.length; c++){
+				if(chain.indexOf(current[c]) === -1){ current[c].classList.remove('is-open'); }
+			}
+			for(var o = 0; o < chain.length; o++){
+				if(triggerOf(chain[o])){ chain[o].classList.add('is-open'); }
+			}
+			syncAll();
+		});
+		menu.addEventListener('focusout', function(e){
+			if(isMobile()){ return; }
+			var to = e.relatedTarget;
+			if(!to || !menu.contains(to)){ closeAll(); }
+		});
+		menu.addEventListener('keydown', function(e){
+			var a = e.target && e.target.closest ? e.target.closest('a') : null;
+			if(!a || !menu.contains(a)){ return; }
+			var li = a.parentElement;
+			var isTrigger = a.hasAttribute('aria-haspopup');
+			var topLevel = li.parentElement && li.parentElement.classList.contains('topmenu-nav');
+			var key = e.key;
+			if(isTrigger && a.getAttribute('role') === 'button' && (key === ' ' || key === 'Spacebar')){
+				e.preventDefault();
+				if(isMobile()){ a.click(); } else { openMenu(li, false); }
+				return;
+			}
+			if(isTrigger && (key === 'ArrowDown' || (!topLevel && key === 'ArrowRight'))){ e.preventDefault(); openMenu(li, true); return; }
+			if(topLevel && (key === 'ArrowRight' || key === 'ArrowLeft')){
+				var tops = Array.prototype.slice.call(li.parentElement.children);
+				var idx = tops.indexOf(li) + (key === 'ArrowRight' ? 1 : -1);
+				if(idx >= 0 && idx < tops.length){
+					var next = tops[idx].querySelector(':scope > a');
+					if(next){ e.preventDefault(); next.focus(); }
+				}
+				return;
+			}
+			var owner = li.parentElement ? li.parentElement.closest('li') : null;
+			if(!topLevel && owner && (key === 'ArrowDown' || key === 'ArrowUp')){
+				var list = itemsOf(owner);
+				var pos = list.indexOf(a);
+				if(pos > -1){
+					e.preventDefault();
+					var np = pos + (key === 'ArrowDown' ? 1 : -1);
+					if(np >= 0 && np < list.length){ list[np].focus(); }
+					else if(np < 0 && triggerOf(owner)){ triggerOf(owner).focus(); }
+				}
+				return;
+			}
+			if(!topLevel && owner && key === 'ArrowLeft'){
+				if(triggerOf(owner)){ e.preventDefault(); triggerOf(owner).focus(); }
+				return;
+			}
+			if(key === 'Escape' || key === 'Esc'){
+				var host = li.classList.contains('is-open') && isTrigger ? li : owner;
+				var target = host ? triggerOf(host) : null;
+				closeAll();
+				if(target){ target.focus(); }
+			}
+		});
+		window.addEventListener('resize', syncAll);
+
 		// Close mobile menu when clicking outside
 		document.addEventListener('click', function(e){
 			if(menu.classList.contains('is-active') && !menu.contains(e.target)){
@@ -590,52 +714,52 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 ?>
 	<!-- Database -->
 	<li class="topmenu-item">
-		<a href="#database" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-database"></span> <span class="topmenu-label">Database</span>
+		<a href="#database" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-database" aria-hidden="true"></span> <span class="topmenu-label">Database</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li class="topmenu-header">Query &amp; Search</li>
-			<li><a href="/php/admin.php?_menu=sqlprompt"><span class="icon-prompt"></span> SQL Prompt</a></li>
-			<li><a href="/php/admin.php?_menu=grep"><span class="icon-search"></span> Search Database</a></li>
-			<li><a href="/php/admin.php?_menu=groovy"><span class="icon-server"></span> Groovy Manager</a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Data Management</li>
-			<li><a href="/php/admin.php?_menu=backups"><span class="icon-save"></span> Backup / Restore</a></li>
-			<li><a href="/php/admin.php?_menu=import"><span class="icon-import"></span> Import Data</a></li>
-			<li><a href="/php/admin.php?_menu=export"><span class="icon-export"></span> Export Data</a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Synchronization</li>
-			<li><a href="/php/admin.php?_menu=dbsync"><span class="icon-database"></span> DB Sync Tool</a></li>
+			<li class="topmenu-header" role="presentation">Query &amp; Search</li>
+			<li><a href="/php/admin.php?_menu=sqlprompt"><span class="icon-prompt" aria-hidden="true"></span> SQL Prompt</a></li>
+			<li><a href="/php/admin.php?_menu=grep"><span class="icon-search" aria-hidden="true"></span> Search Database</a></li>
+			<li><a href="/php/admin.php?_menu=groovy"><span class="icon-server" aria-hidden="true"></span> Groovy Manager</a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Data Management</li>
+			<li><a href="/php/admin.php?_menu=backups"><span class="icon-save" aria-hidden="true"></span> Backup / Restore</a></li>
+			<li><a href="/php/admin.php?_menu=import"><span class="icon-import" aria-hidden="true"></span> Import Data</a></li>
+			<li><a href="/php/admin.php?_menu=export"><span class="icon-export" aria-hidden="true"></span> Export Data</a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Synchronization</li>
+			<li><a href="/php/admin.php?_menu=dbsync"><span class="icon-database" aria-hidden="true"></span> DB Sync Tool</a></li>
 		</ul>
 	</li>
 
 	<!-- Tables -->
 	<li class="topmenu-item">
-		<a href="#tables" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-table"></span> <span class="topmenu-label">Tables</span>
-			<span class="topmenu-badge-pill"><?=$totalTableCount;?></span>
+		<a href="#tables" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-table" aria-hidden="true"></span> <span class="topmenu-label">Tables</span>
+			<span class="topmenu-badge-pill" aria-label="<?=$totalTableCount;?> tables"><?=$totalTableCount;?></span>
 		</a>
 		<ul class="topmenu-dropdown topmenu-dropdown-wide">
-			<li><a href="/php/admin.php?_menu=tables"><span class="icon-list"></span> <strong>All Tables Manager</strong> <span class="topmenu-badge"><?=$totalTableCount;?></span></a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Table Groups</li>
+			<li><a href="/php/admin.php?_menu=tables"><span class="icon-list" aria-hidden="true"></span> <strong>All Tables Manager</strong> <span class="topmenu-badge"><?=$totalTableCount;?></span></a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Table Groups</li>
 			<?=$rendered_tables;?>
 		</ul>
 	</li>
 
 	<!-- Pages -->
 	<li class="topmenu-item">
-		<a href="#pages" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-file-doc"></span> <span class="topmenu-label">Pages</span>
+		<a href="#pages" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-file-doc" aria-hidden="true"></span> <span class="topmenu-label">Pages</span>
 		</a>
 		<ul class="topmenu-dropdown topmenu-dropdown-wide">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_pages"><span class="icon-list"></span> <strong>List All Pages</strong></a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_pages"><span class="icon-plus"></span> Add New Page</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_pages"><span class="icon-table-add"></span> Page Properties</a></li>
-			<li><a href="/php/admin.php?_menu=meta"><span class="icon-website"></span> Metatags Manager</a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Recent Pages</li>
-			<div class="topmenu-scrollable">
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_pages"><span class="icon-list" aria-hidden="true"></span> <strong>List All Pages</strong></a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_pages"><span class="icon-plus" aria-hidden="true"></span> Add New Page</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_pages"><span class="icon-table-add" aria-hidden="true"></span> Page Properties</a></li>
+			<li><a href="/php/admin.php?_menu=meta"><span class="icon-website" aria-hidden="true"></span> Metatags Manager</a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Recent Pages</li>
+			<div class="topmenu-scrollable" role="group">
 				<?=$rendered_pages;?>
 			</div>
 		</ul>
@@ -643,16 +767,16 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<!-- Templates -->
 	<li class="topmenu-item">
-		<a href="#templates" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-file-docs"></span> <span class="topmenu-label">Templates</span>
+		<a href="#templates" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-file-docs" aria-hidden="true"></span> <span class="topmenu-label">Templates</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_templates"><span class="icon-list"></span> <strong>List Templates</strong></a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_templates"><span class="icon-plus"></span> Add New Template</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_templates"><span class="icon-table-add"></span> Template Properties</a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Templates</li>
-			<div class="topmenu-scrollable">
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_templates"><span class="icon-list" aria-hidden="true"></span> <strong>List Templates</strong></a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_templates"><span class="icon-plus" aria-hidden="true"></span> Add New Template</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_templates"><span class="icon-table-add" aria-hidden="true"></span> Template Properties</a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Templates</li>
+			<div class="topmenu-scrollable" role="group">
 				<?=$rendered_templates;?>
 			</div>
 		</ul>
@@ -660,16 +784,16 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<!-- Users -->
 	<li class="topmenu-item">
-		<a href="#users" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-users"></span> <span class="topmenu-label">Users</span>
+		<a href="#users" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-users" aria-hidden="true"></span> <span class="topmenu-label">Users</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_users"><span class="icon-list"></span> <strong>List All Users</strong></a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_users"><span class="icon-plus"></span> Add New User</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_users"><span class="icon-table-add"></span> User Properties</a></li>
-			<li><hr /></li>
-			<li class="topmenu-header">Users</li>
-			<div class="topmenu-scrollable">
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_users"><span class="icon-list" aria-hidden="true"></span> <strong>List All Users</strong></a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_users"><span class="icon-plus" aria-hidden="true"></span> Add New User</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_users"><span class="icon-table-add" aria-hidden="true"></span> User Properties</a></li>
+			<li role="separator"><hr aria-hidden="true" /></li>
+			<li class="topmenu-header" role="presentation">Users</li>
+			<div class="topmenu-scrollable" role="group">
 				<?=$rendered_users;?>
 			</div>
 		</ul>
@@ -678,14 +802,14 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 	<!-- Optional Modules -->
 	<view:crons>
 	<li class="topmenu-item">
-		<a href="#crons" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-cron"></span> <span class="topmenu-label">Crons</span>
+		<a href="#crons" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-cron" aria-hidden="true"></span> <span class="topmenu-label">Crons</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=cron"><span class="icon-cron"></span> Cron Manager</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_cron"><span class="icon-table-add"></span> Cron Properties</a></li>
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_cron_log"><span class="icon-list"></span> Cron Logs</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_cron_log"><span class="icon-table-add"></span> Log Properties</a></li>
+			<li><a href="/php/admin.php?_menu=cron"><span class="icon-cron" aria-hidden="true"></span> Cron Manager</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_cron"><span class="icon-table-add" aria-hidden="true"></span> Cron Properties</a></li>
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_cron_log"><span class="icon-list" aria-hidden="true"></span> Cron Logs</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_cron_log"><span class="icon-table-add" aria-hidden="true"></span> Log Properties</a></li>
 		</ul>
 	</li>
 	</view:crons>
@@ -693,13 +817,13 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<view:queries>
 	<li class="topmenu-item">
-		<a href="#queries" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-sql"></span> <span class="topmenu-label">Queries</span>
+		<a href="#queries" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-sql" aria-hidden="true"></span> <span class="topmenu-label">Queries</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_queries"><span class="icon-list"></span> List Queries</a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_queries"><span class="icon-plus"></span> Add Query</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_queries"><span class="icon-table-add"></span> Query Properties</a></li>
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_queries"><span class="icon-list" aria-hidden="true"></span> List Queries</a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_queries"><span class="icon-plus" aria-hidden="true"></span> Add Query</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_queries"><span class="icon-table-add" aria-hidden="true"></span> Query Properties</a></li>
 		</ul>
 	</li>
 	</view:queries>
@@ -707,13 +831,13 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<view:access>
 	<li class="topmenu-item">
-		<a href="#access" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-slideshow"></span> <span class="topmenu-label">Access</span>
+		<a href="#access" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-slideshow" aria-hidden="true"></span> <span class="topmenu-label">Access</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_access_summary"><span class="icon-list"></span> Access Summary</a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_access_summary"><span class="icon-plus"></span> Add Access Record</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_access_summary"><span class="icon-table-add"></span> Properties</a></li>
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_access_summary"><span class="icon-list" aria-hidden="true"></span> Access Summary</a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_access_summary"><span class="icon-plus" aria-hidden="true"></span> Add Access Record</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_access_summary"><span class="icon-table-add" aria-hidden="true"></span> Properties</a></li>
 		</ul>
 	</li>
 	</view:access>
@@ -721,13 +845,13 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<view:synchronize>
 	<li class="topmenu-item">
-		<a href="#sync" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-sync"></span> <span class="topmenu-label">Synchronize</span>
+		<a href="#sync" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-sync" aria-hidden="true"></span> <span class="topmenu-label">Synchronize</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=synchronize"><span class="icon-sync"></span> Pending Changes</a></li>
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_synchronize"><span class="icon-history"></span> Sync History</a></li>
-			<li><a href="/php/admin.php?_menu=datasync"><span class="icon-database"></span> Sync DB Tables</a></li>
+			<li><a href="/php/admin.php?_menu=synchronize"><span class="icon-sync" aria-hidden="true"></span> Pending Changes</a></li>
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_synchronize"><span class="icon-history" aria-hidden="true"></span> Sync History</a></li>
+			<li><a href="/php/admin.php?_menu=datasync"><span class="icon-database" aria-hidden="true"></span> Sync DB Tables</a></li>
 		</ul>
 	</li>
 	</view:synchronize>
@@ -736,7 +860,7 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 	<view:git>
 	<li class="topmenu-item">
 		<a href="/php/admin.php?_menu=git" class="topmenu-trigger">
-			<span class="icon-git"></span> <span class="topmenu-label">Repo</span>
+			<span class="icon-git" aria-hidden="true"></span> <span class="topmenu-label">Repo</span>
 		</a>
 	</li>
 	</view:git>
@@ -744,13 +868,13 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 
 	<view:errors>
 	<li class="topmenu-item">
-		<a href="#errors" class="topmenu-trigger dropdown" onclick="return false;">
-			<span class="icon-block"></span> <span class="topmenu-label">Errors</span>
+		<a href="#errors" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+			<span class="icon-block" aria-hidden="true"></span> <span class="topmenu-label">Errors</span>
 		</a>
 		<ul class="topmenu-dropdown">
-			<li><a href="/php/admin.php?_menu=list&amp;_table_=_errors"><span class="icon-list"></span> Error Logs</a></li>
-			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_errors"><span class="icon-table-add"></span> Error Properties</a></li>
-			<li><a href="/php/admin.php?_menu=add&amp;_table_=_errors"><span class="icon-plus"></span> Add Error Record</a></li>
+			<li><a href="/php/admin.php?_menu=list&amp;_table_=_errors"><span class="icon-list" aria-hidden="true"></span> Error Logs</a></li>
+			<li><a href="/php/admin.php?_menu=properties&amp;_table_=_errors"><span class="icon-table-add" aria-hidden="true"></span> Error Properties</a></li>
+			<li><a href="/php/admin.php?_menu=add&amp;_table_=_errors"><span class="icon-plus" aria-hidden="true"></span> Add Error Record</a></li>
 		</ul>
 	</li>
 	</view:errors>
@@ -762,72 +886,72 @@ global $totalTableCount, $rendered_tables, $rendered_pages, $rendered_templates,
 global $is_stage, $admin_color_class, $GITREPO, $USER;
 ?>
 	<view:stage_badge>
-	<div class="topmenu-badge-stage" title="Staging Database Environment"><span class="icon-mark"></span> STAGE</div>
+	<div class="topmenu-badge-stage" role="status" aria-label="Staging database environment" title="Staging Database Environment"><span class="icon-mark" aria-hidden="true"></span> STAGE</div>
 	</view:stage_badge>
 	<?=renderViewIf($is_stage, 'stage_badge');?>
 
 	<!-- Quick Clear Minify Cache -->
-	<a href="/php/admin.php?_menu=clearmin" class="topmenu-quick-action" title="Clear Minify Cache" onclick="return wacss.ajaxGet('/php/admin.php','modal',{_menu:'clearmin',cp_color:'<?=$admin_color_class;?>'});">
-		<span class="icon-erase"></span>
+	<a href="/php/admin.php?_menu=clearmin" class="topmenu-quick-action" title="Clear Minify Cache" aria-label="Clear Minify Cache" onclick="return wacss.ajaxGet('/php/admin.php','modal',{_menu:'clearmin',cp_color:'<?=$admin_color_class;?>'});">
+		<span class="icon-erase" aria-hidden="true"></span>
 	</a>
 
 	<!-- Tools & User Menus -->
-	<ul class="topmenu-nav right">
+	<ul class="topmenu-nav right" aria-label="Tools and account">
 		<!-- Tools Dropdown -->
 		<li class="topmenu-item topmenu-item-right">
-			<a href="#tools" class="topmenu-trigger dropdown" onclick="return false;">
-				<span class="icon-tools" id="topmenu_help_icon"></span> <span class="topmenu-label">Tools</span>
+			<a href="#tools" class="topmenu-trigger dropdown" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+				<span class="icon-tools" aria-hidden="true" id="topmenu_help_icon"></span> <span class="topmenu-label">Tools</span>
 			</a>
 			<ul class="topmenu-dropdown topmenu-dropdown-right topmenu-dropdown-wide">
-				<li class="topmenu-header"><span class="icon-code"></span> Development Tools</li>
-				<li><a href="/php/admin.php?_menu=codeprompt"><span class="icon-code"></span> Code Prompt</a></li>
-				<li><a href="/php/admin.php?_menu=decode"><span class="icon-qrcode"></span> Decode / Encode</a></li>
-				<li><a href="/php/admin.php?_menu=terminal"><span class="icon-prompt"></span> Web Terminal</a></li>
-				<li><a href="/php/admin.php?_menu=files"><span class="icon-attach"></span> File Manager</a></li>
+				<li class="topmenu-header" role="presentation"><span class="icon-code" aria-hidden="true"></span> Development Tools</li>
+				<li><a href="/php/admin.php?_menu=codeprompt"><span class="icon-code" aria-hidden="true"></span> Code Prompt</a></li>
+				<li><a href="/php/admin.php?_menu=decode"><span class="icon-qrcode" aria-hidden="true"></span> Decode / Encode</a></li>
+				<li><a href="/php/admin.php?_menu=terminal"><span class="icon-prompt" aria-hidden="true"></span> Web Terminal</a></li>
+				<li><a href="/php/admin.php?_menu=files"><span class="icon-attach" aria-hidden="true"></span> File Manager</a></li>
 				<view:gitrepo>
-				<li><a href="/php/admin.php?_menu=git"><span class="icon-site-git"></span> Git Repositories</a></li>
+				<li><a href="/php/admin.php?_menu=git"><span class="icon-site-git" aria-hidden="true"></span> Git Repositories</a></li>
 				</view:gitrepo>
 				<?=renderViewIf(isset($GITREPO) && is_array($GITREPO) && count($GITREPO),'gitrepo');?>
 				<view:schtasks_menu>
-				<li><a href="/php/admin.php?_menu=schtasks"><span class="brand-windows"></span> Scheduled Tasks</a></li>
+				<li><a href="/php/admin.php?_menu=schtasks"><span class="brand-windows" aria-hidden="true"></span> Scheduled Tasks</a></li>
 				</view:schtasks_menu>
 				<?=renderViewIf(isWindows(),'schtasks_menu');?>
-				<li><hr /></li>
-				<li class="topmenu-header"><span class="icon-font"></span> Icons &amp; Design</li>
-				<li><a href="/php/admin.php?_menu=favicon"><span class="icon-star"></span> Favicon Generator</a></li>
-				<li><a href="/php/admin.php?_menu=fonts"><span class="icon-font"></span> Fonts Reference</a></li>
-				<li><a href="/php/admin.php?_menu=font_brands"><span class="icon-slideshow"></span> Brand Icons</a></li>
-				<li><a href="/php/admin.php?_menu=font_materials"><span class="icon-slideshow"></span> Material Icons</a></li>
-				<li><a href="/php/admin.php?_menu=font_icons"><span class="icon-slideshow"></span> WaSQL Icons</a></li>
-				<li><hr /></li>
-				<li class="topmenu-header"><span class="icon-circle"></span> References &amp; Lang</li>
-				<li><a href="/php/admin.php?_menu=lang"><span class="icon-circle"></span> Multi-Language Info</a></li>
-				<li><a href="/php/admin.php?_menu=ref"><span class="icon-file-code"></span> CSS3 / HTML5 / PHP Ref</a></li>
-				<li><hr /></li>
-				<li class="topmenu-header"><span class="icon-server"></span> Diagnostics &amp; Server</li>
-				<li><a href="/php/admin.php?_menu=website_grader"><span class="icon-globe"></span> Website Grader</a></li>
-				<li><a href="/php/admin.php?_menu=security"><span class="icon-lock"></span> Security Scanner</a></li>
-				<li><a href="/php/admin.php?_menu=ab"><span class="icon-feather"></span> Apache Bench</a></li>
-				<li><a href="/php/admin.php?_menu=env"><span class="icon-server"></span> Server Environment</a></li>
-				<li><a href="/php/admin.php?_menu=system"><span class="icon-server"></span> System Information</a></li>
-				<li><a href="/php/admin.php?_menu=list&amp;_table_=_html_entities"><span class="icon-encoding"></span> HTML Entities</a></li>
+				<li role="separator"><hr aria-hidden="true" /></li>
+				<li class="topmenu-header" role="presentation"><span class="icon-font" aria-hidden="true"></span> Icons &amp; Design</li>
+				<li><a href="/php/admin.php?_menu=favicon"><span class="icon-star" aria-hidden="true"></span> Favicon Generator</a></li>
+				<li><a href="/php/admin.php?_menu=fonts"><span class="icon-font" aria-hidden="true"></span> Fonts Reference</a></li>
+				<li><a href="/php/admin.php?_menu=font_brands"><span class="icon-slideshow" aria-hidden="true"></span> Brand Icons</a></li>
+				<li><a href="/php/admin.php?_menu=font_materials"><span class="icon-slideshow" aria-hidden="true"></span> Material Icons</a></li>
+				<li><a href="/php/admin.php?_menu=font_icons"><span class="icon-slideshow" aria-hidden="true"></span> WaSQL Icons</a></li>
+				<li role="separator"><hr aria-hidden="true" /></li>
+				<li class="topmenu-header" role="presentation"><span class="icon-circle" aria-hidden="true"></span> References &amp; Lang</li>
+				<li><a href="/php/admin.php?_menu=lang"><span class="icon-circle" aria-hidden="true"></span> Multi-Language Info</a></li>
+				<li><a href="/php/admin.php?_menu=ref"><span class="icon-file-code" aria-hidden="true"></span> CSS3 / HTML5 / PHP Ref</a></li>
+				<li role="separator"><hr aria-hidden="true" /></li>
+				<li class="topmenu-header" role="presentation"><span class="icon-server" aria-hidden="true"></span> Diagnostics &amp; Server</li>
+				<li><a href="/php/admin.php?_menu=website_grader"><span class="icon-globe" aria-hidden="true"></span> Website Grader</a></li>
+				<li><a href="/php/admin.php?_menu=security"><span class="icon-lock" aria-hidden="true"></span> Security Scanner</a></li>
+				<li><a href="/php/admin.php?_menu=ab"><span class="icon-feather" aria-hidden="true"></span> Apache Bench</a></li>
+				<li><a href="/php/admin.php?_menu=env"><span class="icon-server" aria-hidden="true"></span> Server Environment</a></li>
+				<li><a href="/php/admin.php?_menu=system"><span class="icon-server" aria-hidden="true"></span> System Information</a></li>
+				<li><a href="/php/admin.php?_menu=list&amp;_table_=_html_entities"><span class="icon-encoding" aria-hidden="true"></span> HTML Entities</a></li>
 			</ul>
 		</li>
 
 		<!-- User Account Dropdown -->
 		<li class="topmenu-item topmenu-item-right">
-			<a href="#user" class="topmenu-trigger dropdown topmenu-user-trigger" onclick="return false;">
-				<span class="icon-user topmenu-user-icon"></span> <span class="topmenu-label"><?=encodeHtml($USER['username']);?></span>
+			<a href="#user" class="topmenu-trigger dropdown topmenu-user-trigger" onclick="return false;" role="button" aria-haspopup="true" aria-expanded="false">
+				<span class="icon-user topmenu-user-icon" aria-hidden="true"></span> <span class="topmenu-label"><?=encodeHtml($USER['username']);?></span>
 			</a>
 			<ul class="topmenu-dropdown topmenu-dropdown-right">
-				<li class="topmenu-header"><span class="icon-user"></span> <?=encodeHtml($USER['username']);?></li>
-				<li><hr /></li>
-				<li><a href="/php/admin.php?_menu=profile"><span class="icon-user-portal"></span> My Profile</a></li>
-				<li><a href="/php/admin.php?_menu=postedit"><span class="icon-wasql-postedit"></span> postEdit Mirror</a></li>
-				<li><a href="/php/admin.php?_menu=dasql"><span class="icon-wasql-dasql"></span> DaSQL IDE</a></li>
-				<li><a href="/php/admin.php?_menu=postportal"><span class="icon-forward" style="color:#ff672e;"></span> PostPortal</a></li>
-				<li><hr /></li>
-				<li><a href="/php/admin.php?_logout=1" class="topmenu-logout-link"><span class="icon-logout"></span> Log Off</a></li>
+				<li class="topmenu-header" role="presentation"><span class="icon-user" aria-hidden="true"></span> <?=encodeHtml($USER['username']);?></li>
+				<li role="separator"><hr aria-hidden="true" /></li>
+				<li><a href="/php/admin.php?_menu=profile"><span class="icon-user-portal" aria-hidden="true"></span> My Profile</a></li>
+				<li><a href="/php/admin.php?_menu=postedit"><span class="icon-wasql-postedit" aria-hidden="true"></span> postEdit Mirror</a></li>
+				<li><a href="/php/admin.php?_menu=dasql"><span class="icon-wasql-dasql" aria-hidden="true"></span> DaSQL IDE</a></li>
+				<li><a href="/php/admin.php?_menu=postportal"><span class="icon-forward" aria-hidden="true" style="color:#ff672e;"></span> PostPortal</a></li>
+				<li role="separator"><hr aria-hidden="true" /></li>
+				<li><a href="/php/admin.php?_logout=1" class="topmenu-logout-link"><span class="icon-logout" aria-hidden="true"></span> Log Off</a></li>
 			</ul>
 		</li>
 	</ul>
