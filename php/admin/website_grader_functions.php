@@ -1,10 +1,10 @@
 <?php
 /*
-	Website Checker (SEO + AIO grader)
+	Website Checker (SEO + AEO + GEO grader)
 
 	Given ANY website URL, this crawls the live site (it does NOT rely on the local
 	_pages table), fetches a bounded set of same-host HTML pages, and grades them for
-	SEO and AI Optimization (AIO). Output comes in TWO forms:
+	SEO, AEO and GEO. Output comes in TWO forms:
 		1. a report card - EVERY check shown with a Pass/Fail status, category
 		   sub-scores, and an overall percentage grade + description
 		   (websiteGraderRenderResults)
@@ -14,8 +14,11 @@
 
 	SEO references:
 		https://moz.com/blog/the-ultimate-guide-to-seo-meta-tags
-	AIO = optimizing to be found, understood, and cited by AI answer engines
-	(ChatGPT/OpenAI, Claude, Perplexity, Google AI Overviews, Copilot, etc.).
+	SEO = Search Engine Optimization (rank in traditional search results)
+	AEO = Answer Engine Optimization (be picked as the direct answer: snippets, voice)
+	GEO = Generative Engine Optimization (be cited in AI-written answers: ChatGPT,
+	      Claude, Perplexity, Google AI Overviews, Copilot, etc.)
+	AEO and GEO share one report category, which keeps the internal key 'AIO'.
 */
 
 //---------- URL / crawl helpers ----------
@@ -243,7 +246,7 @@ function websiteGraderIsBotChallenge($res){
 /**
  * @describe crawl a website starting at $starturl, following same-host links up to $maxpages.
  * @param starturl string, maxpages int
- * @return array [baseurl, scheme, host, pages(array of [url,body]), robots] OR [error]
+ * @return array [baseurl, scheme, host, pages(array of [url,body]), robots, broken] OR [error]
  */
 function websiteGraderCrawl($starturl,$maxpages){
 	if($maxpages < 1){$maxpages=1;}
@@ -282,6 +285,9 @@ function websiteGraderCrawl($starturl,$maxpages){
 	$pages[$finalurl]=array('url'=>$finalurl,'body'=>$start['body'],'headers'=>$start['headers']);
 	$visited[$finalurl]=1;
 	$queue=websiteGraderCrawlableLinks(websiteGraderExtractLinks($start['body'],$finalurl,$baseurl,$host),$robots);
+	//remember which page first linked to each URL so a broken link can be reported with its source
+	$referrers=array_fill_keys($queue,$finalurl);
+	$broken=array();
 	//hard wall-clock cap - each fetch below can take up to ~25s, and a slow/misbehaving site can
 	//queue far more links than $maxpages ever accepts, so bound total crawl time regardless of
 	//page count (session lock is released around this call, but the request/worker thread is
@@ -292,13 +298,17 @@ function websiteGraderCrawl($starturl,$maxpages){
 		if(isset($visited[$url])){continue;}
 		$visited[$url]=1;
 		$res=websiteGraderFetch($url);
+		//only "gone" and server errors count as broken - 401/403/429 are usually login or bot rules
+		if(in_array((int)$res['http_code'],array(404,410)) || $res['http_code'] >= 500){
+			$broken[]=array('url'=>$url,'code'=>(int)$res['http_code'],'from'=>isset($referrers[$url])?$referrers[$url]:'');
+		}
 		if($res['http_code'] < 200 || $res['http_code'] >= 400){continue;}
 		if(!preg_match('/html/i',$res['content_type']) && !preg_match('/<html/i',$res['body'])){continue;}
 		$pages[$url]=array('url'=>$url,'body'=>$res['body'],'headers'=>$res['headers']);
 		if(count($pages) >= $maxpages){break;}
 		$newlinks=websiteGraderCrawlableLinks(websiteGraderExtractLinks($res['body'],$url,$baseurl,$host),$robots);
 		foreach($newlinks as $l){
-			if(!isset($visited[$l]) && !in_array($l,$queue)){$queue[]=$l;}
+			if(!isset($visited[$l]) && !in_array($l,$queue)){$queue[]=$l;$referrers[$l]=$url;}
 		}
 	}
 	return array(
@@ -306,7 +316,8 @@ function websiteGraderCrawl($starturl,$maxpages){
 		'scheme'=>$scheme,
 		'host'=>$host,
 		'pages'=>array_values($pages),
-		'robots'=>$robots
+		'robots'=>$robots,
+		'broken'=>$broken
 	);
 }
 
@@ -425,7 +436,7 @@ function websiteGraderCategories(){
 	return array(
 		'SEO'=>'SEO &mdash; Page Checks',
 		'Social'=>'Social / Open Graph',
-		'AIO'=>'AI Optimization (AIO)',
+		'AIO'=>'AI Search (AEO / GEO)',
 		'Misc'=>'Misc / Technical'
 	);
 }
@@ -433,15 +444,18 @@ function websiteGraderCategories(){
 /**
  * @describe plain-language glossary for the jargon used in check labels (Open Graph, canonical,
  *   JSON-LD, etc.), in display order. Keyed by the same check 'key' used in websiteGraderAddCheck,
- *   so the email only shows definitions for terms that actually appear in that report.
+ *   so the email only shows definitions for terms that actually appear in that report (the 'seo', 'aeo'
+ *   and 'geo' entries are always shown).
  * @return array key => ['term'=>string,'def'=>string]
  */
 function websiteGraderTermsGlossary(){
 	return array(
+		'seo'=>array('term'=>'SEO (Search Engine Optimization)','def'=>"Helping your pages rank in traditional search results so people click through."),
+		'aeo'=>array('term'=>'AEO (Answer Engine Optimization)','def'=>"Helping your content be picked as the direct answer to a question, such as a featured snippet or a voice assistant reply."),
+		'geo'=>array('term'=>'GEO (Generative Engine Optimization)','def'=>"Helping AI tools such as ChatGPT, Claude, Perplexity and Google AI Overviews cite or mention your site in the answers they write."),
 		'ssl'=>array('term'=>'HTTPS / SSL','def'=>"The padlock icon shown in browsers. It encrypts traffic between your site and its visitors, and search engines favor secure sites over insecure ones."),
 		'title'=>array('term'=>'Title tag','def'=>"The clickable headline shown in search results and browser tabs for a page."),
 		'description'=>array('term'=>'Meta description','def'=>"The short summary shown under a page's title in search results — often what convinces someone to click through."),
-		'metarobots'=>array('term'=>'Meta robots tag','def'=>"A setting that tells search engines whether to index a page and follow its links."),
 		'viewport'=>array('term'=>'Responsive viewport','def'=>"A setting that makes a page resize properly on phones and tablets instead of just looking like a shrunk desktop page."),
 		'canonical'=>array('term'=>'Canonical link','def'=>"A tag that tells search engines which version of a page is the official one, avoiding confusion when the same content can be reached at more than one URL."),
 		'images'=>array('term'=>'Alt text','def'=>"A short written description of an image. It's read aloud by screen readers and used by search engines, since they can't 'see' pictures."),
@@ -453,28 +467,38 @@ function websiteGraderTermsGlossary(){
 		'authorship'=>array('term'=>'Authorship / E-E-A-T','def'=>"Short for Experience, Expertise, Authoritativeness, and Trust — signals, like a named author, that help search engines and AI judge how credible your content is."),
 		'robots'=>array('term'=>'robots.txt','def'=>"A small text file that tells search engines and AI crawlers which parts of your site they're allowed to read."),
 		'sitemap'=>array('term'=>'sitemap.xml','def'=>"A file listing every page on your site, so search engines can find and index all of them."),
-		'llms'=>array('term'=>'llms.txt','def'=>"A newer file, similar to robots.txt, aimed at AI systems — it describes your site's content so AI assistants can find and understand it."),
+		'llms'=>array('term'=>'llms.txt','def'=>"A newer, optional file aimed at AI systems that lists your site's key content. Support varies, and Google Search does not use it."),
 		'aiaccess'=>array('term'=>'AI crawlers','def'=>"Automated visitors from AI systems (like the ones behind ChatGPT or Claude) that read your pages so they can reference or cite your content in answers."),
 		'robotssitemap'=>array('term'=>'Sitemap in robots.txt','def'=>"A line in robots.txt pointing crawlers straight at your sitemap.xml, so they don't have to guess where it lives."),
 		'favicon'=>array('term'=>'Favicon','def'=>"The small icon shown in browser tabs, bookmarks, and some search results — a basic sign of a real, maintained site."),
-		'richschema'=>array('term'=>'Breadcrumb / FAQ schema','def'=>"Structured data marking up a page's breadcrumb trail or Q&A content — the two schema types AI answer engines rely on most when citing a source."),
+		'richschema'=>array('term'=>'Breadcrumb / FAQ schema','def'=>"Structured data marking up a page's breadcrumb trail or Q&A content — it helps search and AI engines understand where a page sits and what questions it answers."),
 		'headinghierarchy'=>array('term'=>'Heading hierarchy','def'=>"The nesting order of a page's headings (H1, H2, H3...). Skipping a level (H1 straight to H3) makes it harder for search/AI engines to tell how the content is organized."),
 		'dupcontent'=>array('term'=>'Duplicate titles/descriptions','def'=>"Two or more pages using the exact same title or meta description, which makes it harder for search engines to tell the pages apart."),
 		'httpsredirect'=>array('term'=>'HTTP&rarr;HTTPS redirect','def'=>"Whether the plain http:// version of your site automatically forwards visitors to the secure https:// version, instead of serving the same content at both."),
-		'wwwcanonical'=>array('term'=>'www / non-www canonicalization','def'=>"Whether the www and non-www versions of your domain both work but one properly redirects to the other, instead of serving the same content at two separate addresses.")
+		'wwwcanonical'=>array('term'=>'www / non-www canonicalization','def'=>"Whether the www and non-www versions of your domain both work but one properly redirects to the other, instead of serving the same content at two separate addresses."),
+		'snippets'=>array('term'=>'Search snippets','def'=>"The text excerpt a search engine shows from your page. Blocking snippets also keeps a page out of Google's AI answers."),
+		'jsonvalid'=>array('term'=>'Valid JSON-LD','def'=>"Structured data has to be correctly formatted. A single typo makes search engines ignore the whole block."),
+		'orgschema'=>array('term'=>'Organization identity','def'=>"Structured data naming who runs the site and linking to its official profiles (sameAs), so engines can tell exactly who you are."),
+		'soft404'=>array('term'=>'Soft 404','def'=>"A missing page that reports success instead of 'not found', which can fill search indexes with junk pages."),
+		'ttfb'=>array('term'=>'Server response time (TTFB)','def'=>"How long the server takes to start sending a page. Slow responses hurt loading speed."),
+		'compression'=>array('term'=>'Text compression','def'=>"Shrinking pages before sending them (gzip or Brotli) so they load faster."),
+		'renderblocking'=>array('term'=>'Render-blocking scripts','def'=>"Scripts that make the browser wait before it can show the page."),
+		'imgdims'=>array('term'=>'Image dimensions','def'=>"Stating an image's width and height lets the browser reserve space, so content does not jump while loading."),
+		'mixedcontent'=>array('term'=>'Mixed content','def'=>"A secure (https) page loading files over insecure http, which browsers block or warn about.")
 	);
 }
 
 /**
- * @describe run every SEO/AIO/Social/Misc check against the crawl and return the results. Pages
+ * @describe run every SEO/AEO/GEO/Social/Misc check against the crawl and return the results. Pages
  *   the site deliberately excludes from indexing (robots.txt Disallow, or a noindex meta robots
  *   tag) are NOT run through the on-page checks - a real search/AI crawler will never evaluate
  *   them either, so doing so only produces false-positive failures. They're reported separately
  *   via the optional &$excluded out-param instead of being mixed into the pass/fail counts.
- * @param baseurl string, pages array of [url,body], robots string, excluded array (by ref, out)
+ * @param baseurl string, pages array of [url,body], robots string, excluded array (by ref, out),
+ *   broken array|null of [url,code,from] from websiteGraderCrawl (null = no crawl, skip that check)
  * @return array of check results (key => [label,category,pass,total,fails])
  */
-function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
+function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array(),$broken=null){
 	$checks=array();
 	$excluded=array();
 	//===== site-wide (Misc / AIO) =====
@@ -496,7 +520,7 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 	//llms.txt (AIO) - must be reachable and NOT just the site's normal HTML page
 	$llmscheck=websiteGraderCheckWellKnownFile($baseurl,'/llms.txt');
 	websiteGraderAddCheck($checks,'llms','llms.txt present','AIO',$llmscheck['ok'],$llmscheck['ok']?null:array(
-		'element'=>'<xmp style="margin:0px;">/llms.txt</xmp>','suggestion'=>'llms.txt is missing or invalid ('.$llmscheck['reason'].'). This emerging standard lets AI assistants (ChatGPT, Claude, Perplexity, ...) discover your key content. Add a markdown /llms.txt linking to your important pages.'
+		'element'=>'<xmp style="margin:0px;">/llms.txt</xmp>','suggestion'=>'llms.txt is missing or invalid ('.$llmscheck['reason'].'). This is an optional, emerging convention: Google says Google Search does not need it, and there is little evidence yet that it increases AI citations. It is cheap to add: a markdown /llms.txt linking to your important pages.'
 	));
 	//AI crawler access (AIO)
 	$aibots=array('GPTBot','OAI-SearchBot','ChatGPT-User','ClaudeBot','anthropic-ai','Claude-Web','Claude-SearchBot','Claude-User','PerplexityBot','Perplexity-User','Google-Extended','Google-CloudVertexBot','Applebot','Applebot-Extended','CCBot','Amazonbot','Bytespider','Meta-ExternalAgent','Meta-ExternalFetcher','cohere-ai','MistralAI-User','DuckAssistBot','YouBot');
@@ -525,15 +549,15 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 	websiteGraderAddCheck($checks,'favicon','Favicon present','Misc',$favicon_ok,$favicon_ok?null:array(
 		'element'=>'<xmp style="margin:0px;"><link rel="icon" href="/favicon.ico" /></xmp>','suggestion'=>'No favicon found (neither a &lt;link rel="icon"&gt; tag nor a working /favicon.ico). Add one - it shows in browser tabs, bookmarks, and some search/AI result listings.'
 	));
-	//rich schema types (AIO) - BreadcrumbList/FAQPage are the schema types that most directly drive
-	//AI Overview / rich-result citation, so check for them site-wide rather than per-page (most
+	//rich schema types (AIO) - BreadcrumbList/FAQPage describe site structure and
+	//Q&A content, so check for them site-wide rather than per-page (most
 	//individual pages have no reason to carry either type).
 	$richschema_ok=false;
 	foreach($pages as $rp){
 		if(preg_match('/"@type"\s*:\s*"(BreadcrumbList|FAQPage)"/si',isset($rp['body'])?$rp['body']:'')){$richschema_ok=true;break;}
 	}
 	websiteGraderAddCheck($checks,'richschema','Breadcrumb/FAQ schema present','AIO',$richschema_ok,$richschema_ok?null:array(
-		'element'=>'<xmp style="margin:0px;">{ "@type": "BreadcrumbList", ... }</xmp>','suggestion'=>'No BreadcrumbList or FAQPage structured data found on any crawled page. These are the schema types AI answer engines rely on most for rich-result citation - add BreadcrumbList to category/product pages and FAQPage anywhere you answer common questions.'
+		'element'=>'<xmp style="margin:0px;">{ "@type": "BreadcrumbList", ... }</xmp>','suggestion'=>'No BreadcrumbList or FAQPage structured data found on any crawled page. These help search and AI engines understand your site structure and your question/answer content - add BreadcrumbList to category/product pages and FAQPage where the page really does answer common questions. Neither guarantees a rich result or a citation.'
 	));
 	$host=(string)parse_url($baseurl,PHP_URL_HOST);
 	$scheme=(string)parse_url($baseurl,PHP_URL_SCHEME);
@@ -568,7 +592,8 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 		//intentionally-excluded pages (robots.txt Disallow and/or meta robots noindex) get
 		//bucketed here and skip every on-page check below - see the function doc comment.
 		$rob=isset($meta['robots'])?$meta['robots']:null;
-		$noindex=($rob!==null && stringContains($rob,'noindex'));
+		$xrobots=websiteGraderHeaderValue($gpage,'x-robots-tag');
+		$noindex=(($rob!==null && stringContains($rob,'noindex')) || stripos($xrobots,'noindex')!==false);
 		$path=(string)parse_url($url,PHP_URL_PATH);
 		if(!strlen($path)){$path='/';}
 		$query=(string)parse_url($url,PHP_URL_QUERY);
@@ -577,7 +602,7 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 		if($noindex || $robots_blocked){
 			$why=array();
 			if($robots_blocked){$why[]='blocked by robots.txt';}
-			if($noindex){$why[]='meta robots noindex';}
+			if($noindex){$why[]='noindex (meta robots or X-Robots-Tag)';}
 			$excluded[]=array('url'=>$url,'reason'=>implode(' & ',$why));
 			continue;
 		}
@@ -600,7 +625,7 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 		elseif($tlen < 40){$t_sugg="Title is too short ({$tlen} chars; best 40-80).";}
 		else{$title_ok=true;}
 		websiteGraderAddCheck($checks,'title','Title tag (40-80 chars)','SEO',$title_ok,$title_ok?null:array(
-			'page'=>$link,'element'=>"<xmp style=\"margin:0px;\"><title>{$title}</title></xmp>",'suggestion'=>$t_sugg
+			'page'=>$link,'element'=>"<xmp style=\"margin:0px;\"><title>".str_ireplace('</xmp','&lt;/xmp',$title)."</title></xmp>",'suggestion'=>$t_sugg
 		));
 		//meta description
 		$desc=isset($meta['description'])?$meta['description']:null;
@@ -622,12 +647,6 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 			$normdesc=strtolower(trim($desc));
 			if(strlen($normdesc)){$descmap[$normdesc][]=$url;}
 		}
-		//meta robots - a noindex page was already bucketed into $excluded above and never
-		//reaches here, so the only remaining failure case is the tag being missing entirely.
-		$rob_ok=($rob!==null);
-		websiteGraderAddCheck($checks,'metarobots','Meta robots tag','SEO',$rob_ok,$rob_ok?null:array(
-			'page'=>$link,'element'=>'<xmp style="margin:0px;"><meta name="robots" content="index, follow" /></xmp>','suggestion'=>'Meta robots tag is missing (add content="index, follow").'
-		));
 		//viewport
 		$vp=isset($meta['viewport'])?trim($meta['viewport']):'';
 		$vp_ok=strlen($vp)?true:false;
@@ -748,7 +767,9 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 		websiteGraderAddCheck($checks,'headinghierarchy','Heading hierarchy (no skipped levels)','AIO',$hier_ok,$hier_ok?null:array(
 			'page'=>$link,'element'=>'<xmp style="margin:0px;"><h1>...</h1><h2>...</h2></xmp>','suggestion'=>$hier_sugg
 		));
+		websiteGraderPageExtraChecks($checks,$gpage,$meta,$link,$xrobots);
 	}
+	websiteGraderSiteExtraChecks($checks,$baseurl,$pages,$broken);
 	//duplicate titles/descriptions across pages - a real issue only when more than one page shares
 	//the exact same title or description (each row in $titlemap/$descmap collected during the loop
 	//above lists every URL that shares one normalized value).
@@ -768,6 +789,321 @@ function websiteGraderRunChecks($baseurl,$pages,$robots,&$excluded=array()){
 		'suggestion'=>count($dupfails).' duplicate title/description issue(s) found across crawled pages. Each page should have a unique title and description.','items'=>$dupfails
 	));
 	return $checks;
+}
+
+//---------- additional checks ----------
+
+/**
+ * @describe get one response header of a crawled page as a string ('' when absent).
+ * @param page array [url,body,headers], name string (lowercase)
+ * @return string
+ */
+function websiteGraderHeaderValue($page,$name){
+	if(!isset($page['headers'][$name])){return '';}
+	$v=$page['headers'][$name];
+	return is_array($v)?implode(', ',$v):(string)$v;
+}
+
+/**
+ * @describe remove comments and non-visible blocks (script, style, etc.) from a page body.
+ * @param body string
+ * @return string HTML
+ */
+function websiteGraderVisibleHtml($body){
+	$s=preg_replace('/<!--.*?-->/s',' ',(string)$body);
+	return (string)preg_replace('#<(script|style|noscript|template|svg)\b[^>]*>.*?</\1\s*>#si',' ',$s);
+}
+
+/**
+ * @describe count the words of visible text on a page. CJK text has no spaces, so every two
+ *   CJK characters count as one word.
+ * @param body string
+ * @return int
+ */
+function websiteGraderWordCount($body){
+	$html=websiteGraderVisibleHtml($body);
+	$html=preg_replace('#<head\b.*?</head>#si',' ',$html);
+	$text=html_entity_decode(strip_tags(str_replace('<',' <',$html)),ENT_QUOTES);
+	$cjk=(int)preg_match_all('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}\x{ac00}-\x{d7af}]/u',$text,$m);
+	$words=preg_split('/\s+/',$text,-1,PREG_SPLIT_NO_EMPTY);
+	return count($words)+(int)floor($cjk/2);
+}
+
+/**
+ * @describe return the raw contents of every JSON-LD script block on a page.
+ * @param body string
+ * @return array of strings
+ */
+function websiteGraderJsonLdBlocks($body){
+	$body=preg_replace('/<!--.*?-->/s',' ',(string)$body);
+	preg_match_all('#<script\b[^>]*type\s*=\s*["\']application/ld\+json["\'][^>]*>(.*?)</script>#si',$body,$m);
+	return $m[1];
+}
+
+/**
+ * @describe does a decoded JSON-LD tree contain a node with both a name and sameAs links?
+ * @param node mixed
+ * @return bool
+ */
+function websiteGraderHasIdentityNode($node){
+	if(!is_array($node)){return false;}
+	if(!empty($node['name']) && !empty($node['sameAs'])){return true;}
+	foreach($node as $child){
+		if(websiteGraderHasIdentityNode($child)){return true;}
+	}
+	return false;
+}
+
+/**
+ * @describe find links whose text says nothing about the destination (or have no text at all).
+ * @param body string
+ * @return array of HTML-safe descriptions
+ */
+function websiteGraderVagueLinks($body){
+	$html=preg_replace('/<!--.*?-->/s',' ',(string)$body);
+	$html=preg_replace('#<(script|style|template)\b[^>]*>.*?</\1\s*>#si',' ',$html);
+	if(!preg_match_all('#<a\b([^>]*)>(.*?)</a\s*>#si',$html,$m,PREG_SET_ORDER)){return array();}
+	$vague=array('click here','here','read more','more','learn more','link','this','click');
+	$out=array();
+	foreach($m as $a){
+		$atts=parseHtmlTagAttributes($a[1]);
+		if(empty($atts['href'])){continue;}
+		//an accessible name on the link itself overrides its visible text
+		if(!empty($atts['aria-label']) || !empty($atts['aria-labelledby'])){continue;}
+		$text=trim(preg_replace('/\s+/u',' ',html_entity_decode(strip_tags($a[2]),ENT_QUOTES)));
+		if(!strlen($text)){
+			//image alt, svg title, or a title attribute also name a link
+			if(!empty($atts['title']) || preg_match('/\balt\s*=\s*["\'][^"\']+|<title>[^<]+|aria-label\s*=/i',$a[2])){continue;}
+			$out[]=encodeHtml(websiteGraderTruncate($atts['href'],120)).': no link text';
+		}
+		elseif(in_array(strtolower(rtrim($text," .:>»→")),$vague)){
+			$out[]=encodeHtml(websiteGraderTruncate($atts['href'],120)).': "'.encodeHtml($text).'"';
+		}
+	}
+	return array_values(array_unique($out));
+}
+
+/**
+ * @describe per-page checks beyond the basic tag checks: content depth, link text, snippet
+ *   permissions, JSON-LD validity, image dimensions, render-blocking scripts, mixed content.
+ * @param checks array (by ref), page array, meta array, link string (HTML), xrobots string
+ * @return void
+ */
+function websiteGraderPageExtraChecks(&$checks,$page,$meta,$link,$xrobots){
+	$body=$page['body'];
+	$nocomments=preg_replace('/<!--.*?-->/s',' ',$body);
+	//content depth - AI crawlers generally do not run JavaScript, so they only see served HTML
+	$words=websiteGraderWordCount($body);
+	$ok=($words >= 200);
+	$sugg="Only {$words} words of text in the served HTML. Add substantive, original content that answers what a visitor came for (contact or login pages can be an exception).";
+	if($words < 50 && preg_match('/<script\b/i',$body)){
+		$sugg="Only {$words} words of text in the served HTML, so the content may be rendered by JavaScript. Many AI crawlers do not run scripts and would see an almost empty page - render the main content on the server.";
+	}
+	websiteGraderAddCheck($checks,'content','Substantive text in the HTML (200+ words)','SEO',$ok,$ok?null:array(
+		'page'=>$link,'suggestion'=>$sugg
+	));
+	//descriptive link text
+	$vague=websiteGraderVagueLinks($body);
+	$ok=!count($vague);
+	websiteGraderAddCheck($checks,'linktext','Descriptive link text','SEO',$ok,$ok?null:array(
+		'page'=>$link,'suggestion'=>count($vague).' link(s) have no text or vague text. Use words that describe the destination.','items'=>array_slice($vague,0,8)
+	));
+	//snippets allowed - nosnippet / max-snippet:0 also removes a page from Google AI answers
+	$rules=$xrobots.' '.(isset($meta['robots'])?$meta['robots']:'').' '.(isset($meta['googlebot'])?$meta['googlebot']:'');
+	$ok=!preg_match('/\bnosnippet\b|max-snippet\s*:\s*0(?!\d)/i',$rules);
+	websiteGraderAddCheck($checks,'snippets','Search/AI snippets allowed','AIO',$ok,$ok?null:array(
+		'page'=>$link,'element'=>'<xmp style="margin:0px;"><meta name="robots" content="index, follow, max-snippet:-1" /></xmp>','suggestion'=>'nosnippet or max-snippet:0 is set, so search results show no excerpt and the page cannot be quoted in Google AI answers. Remove it unless that is intentional.'
+	));
+	//JSON-LD must parse - only graded on pages that have some (presence is its own check)
+	$blocks=websiteGraderJsonLdBlocks($body);
+	if(count($blocks)){
+		$errors=array();
+		foreach($blocks as $i=>$block){
+			json_decode(trim($block),true);
+			if(json_last_error()!==JSON_ERROR_NONE){$errors[]='block '.($i+1).': '.encodeHtml(json_last_error_msg());}
+		}
+		$ok=!count($errors);
+		websiteGraderAddCheck($checks,'jsonvalid','JSON-LD parses without errors','AIO',$ok,$ok?null:array(
+			'page'=>$link,'suggestion'=>'Invalid JSON-LD is ignored by search and AI engines.','items'=>$errors
+		));
+	}
+	//canonical must not point somewhere else
+	if(preg_match_all('/<link\b[^>]*>/si',$nocomments,$lm)){
+		foreach($lm[0] as $tag){
+			$atts=parseHtmlTagAttributes($tag);
+			if(!isset($atts['rel']) || strtolower($atts['rel'])!='canonical' || empty($atts['href'])){continue;}
+			$chost=(string)parse_url(html_entity_decode($atts['href'],ENT_QUOTES),PHP_URL_HOST);
+			$ok=(!strlen($chost) || strcasecmp($chost,(string)parse_url($page['url'],PHP_URL_HOST))===0);
+			websiteGraderAddCheck($checks,'canonicalhost','Canonical points to this host','SEO',$ok,$ok?null:array(
+				'page'=>$link,'suggestion'=>'The canonical link points to '.encodeHtml($chost).', which tells search engines to index that site instead of this page. Fix it unless this is deliberate.'
+			));
+			break;
+		}
+	}
+	//image width/height (layout shift)
+	$nodims=array();
+	preg_match_all('/<img\b[^>]*>/si',websiteGraderVisibleHtml($body),$im);
+	foreach($im[0] as $tag){
+		$atts=parseHtmlTagAttributes($tag);
+		$src=isset($atts['src'])?$atts['src']:'';
+		if(!strlen($src) || stripos($src,'data:')===0){continue;}
+		if(isset($atts['width']) && isset($atts['height'])){continue;}
+		if(isset($atts['style']) && stripos($atts['style'],'aspect-ratio')!==false){continue;}
+		$nodims[]=encodeHtml(websiteGraderTruncate($src,150));
+	}
+	$ok=!count($nodims);
+	websiteGraderAddCheck($checks,'imgdims','Images declare width &amp; height','Misc',$ok,$ok?null:array(
+		'page'=>$link,'suggestion'=>count($nodims).' image(s) lack width/height, which can make the layout jump while loading (Core Web Vitals CLS). CSS aspect-ratio in a stylesheet also solves this but cannot be detected here.','items'=>array_slice($nodims,0,8)
+	));
+	//render-blocking scripts in <head>
+	$blocking=array();
+	if(preg_match('/<head\b[^>]*>(.*?)<\/head>/si',$nocomments,$hm) && preg_match_all('/<script\b[^>]*>/si',$hm[1],$sm)){
+		foreach($sm[0] as $tag){
+			$atts=parseHtmlTagAttributes($tag);
+			if(empty($atts['src']) || array_key_exists('async',$atts) || array_key_exists('defer',$atts)){continue;}
+			if(isset($atts['type']) && strtolower($atts['type'])=='module'){continue;}
+			$blocking[]=encodeHtml(websiteGraderTruncate($atts['src'],150));
+		}
+	}
+	$ok=!count($blocking);
+	websiteGraderAddCheck($checks,'renderblocking','No render-blocking scripts in &lt;head&gt;','Misc',$ok,$ok?null:array(
+		'page'=>$link,'suggestion'=>count($blocking).' script(s) delay first paint. Add defer (or async), or move them to the end of the body - test first if inline code depends on them.','items'=>array_slice($blocking,0,8)
+	));
+	//mixed content
+	if(stripos($page['url'],'https://')===0){
+		$mixed=array();
+		$tags=preg_replace('#(<script\b[^>]*>).*?</script>#si','$1</script>',$nocomments);
+		preg_match_all('/<(?:img|script|iframe|video|audio|source|link)\b[^>]*>/si',$tags,$mm);
+		foreach($mm[0] as $tag){
+			$atts=parseHtmlTagAttributes($tag);
+			if(stripos($tag,'<link')===0){
+				if(!isset($atts['rel']) || stripos($atts['rel'],'stylesheet')===false){continue;}
+				$src=isset($atts['href'])?$atts['href']:'';
+			}
+			else{$src=isset($atts['src'])?$atts['src']:'';}
+			if(stripos($src,'http://')===0){$mixed[]=encodeHtml(websiteGraderTruncate($src,150));}
+		}
+		$ok=!count($mixed);
+		websiteGraderAddCheck($checks,'mixedcontent','No mixed (http) content','Misc',$ok,$ok?null:array(
+			'page'=>$link,'suggestion'=>count($mixed).' file(s) load over plain http on a secure page. Change them to https.','items'=>array_slice($mixed,0,8)
+		));
+	}
+	return;
+}
+
+/**
+ * @describe fetch a URL once the way a browser would (accepting compression) and report timing.
+ * @param url string
+ * @return array [code, ttfb(seconds), encoding]
+ */
+function websiteGraderProbe($url){
+	$encoding='';
+	$curl=curl_init();
+	curl_setopt($curl,CURLOPT_URL,$url);
+	curl_setopt($curl,CURLOPT_RETURNTRANSFER,true);
+	curl_setopt($curl,CURLOPT_FOLLOWLOCATION,true);
+	curl_setopt($curl,CURLOPT_MAXREDIRS,10);
+	curl_setopt($curl,CURLOPT_SSL_VERIFYPEER,false);
+	curl_setopt($curl,CURLOPT_SSL_VERIFYHOST,false);
+	curl_setopt($curl,CURLOPT_CONNECTTIMEOUT,10);
+	curl_setopt($curl,CURLOPT_TIMEOUT,20);
+	//send Accept-Encoding by hand so the raw Content-Encoding is reported whatever curl can decode
+	curl_setopt($curl,CURLOPT_HTTPHEADER,array('Accept-Encoding: gzip, deflate, br, zstd'));
+	curl_setopt($curl,CURLOPT_HEADERFUNCTION,function($ch,$line) use (&$encoding){
+		if(stripos($line,'HTTP/')===0){$encoding='';}
+		elseif(stripos($line,'content-encoding:')===0){$encoding=strtolower(trim(substr($line,17)));}
+		return strlen($line);
+	});
+	curl_setopt($curl,CURLOPT_USERAGENT,'Mozilla/5.0 (compatible; WaSQL-WebsiteChecker/1.0)');
+	curl_exec($curl);
+	$info=curl_getinfo($curl);
+	if(PHP_VERSION_ID < 80000){curl_close($curl);}
+	//time spent on redirects is excluded: this measures the server's response for the final URL
+	$ttfb=max(0,$info['starttransfer_time']-$info['redirect_time']);
+	return array('code'=>(int)$info['http_code'],'ttfb'=>$ttfb,'encoding'=>$encoding);
+}
+
+/**
+ * @describe site-wide checks beyond the well-known files: broken links, soft 404s, speed,
+ *   compression, identity schema, content dates, Q&A content, about/contact links.
+ * @param checks array (by ref), baseurl string, pages array, broken array|null
+ * @return void
+ */
+function websiteGraderSiteExtraChecks(&$checks,$baseurl,$pages,$broken=null){
+	$root=rtrim($baseurl,'/');
+	//broken internal links found while crawling
+	if($broken!==null){
+		$items=array();
+		foreach($broken as $b){
+			$items[]=websiteGraderPageLink($b['url']).' (HTTP '.$b['code'].')'.(strlen($b['from'])?' linked from '.websiteGraderPageLink($b['from']):'');
+		}
+		$ok=!count($items);
+		websiteGraderAddCheck($checks,'brokenlinks','No broken internal links','SEO',$ok,$ok?null:array(
+			'suggestion'=>count($items).' broken internal link(s) found. Fix or remove them, or redirect the old URL.','items'=>array_slice($items,0,25)
+		));
+	}
+	//soft 404 - a made-up URL must not report success. Skipped when the answer is inconclusive.
+	$res=websiteGraderFetch($root.'/wg-missing-page-check-'.mt_rand(100000,999999));
+	$code=(int)$res['http_code'];
+	if(in_array($code,array(404,410)) || ($code >= 200 && $code < 300 && !websiteGraderIsBotChallenge($res))){
+		$ok=in_array($code,array(404,410));
+		websiteGraderAddCheck($checks,'soft404','Missing pages return 404','Misc',$ok,$ok?null:array(
+			'suggestion'=>"A made-up URL returned HTTP {$code} instead of 404 (a \"soft 404\"). Return a real 404 status for pages that do not exist so search engines do not index junk URLs."
+		));
+	}
+	//server response time + compression of the home page
+	$probe=websiteGraderProbe($root.'/');
+	if($probe['code'] >= 200 && $probe['code'] < 300){
+		$ok=($probe['ttfb'] <= 0.8);
+		websiteGraderAddCheck($checks,'ttfb','Server responds within 0.8s','Misc',$ok,$ok?null:array(
+			'suggestion'=>'The home page took '.round($probe['ttfb'],2).'s to start responding (one sample, measured from this server). Under 0.8s is considered good - look at caching and slow queries.'
+		));
+		$ok=strlen($probe['encoding']) && $probe['encoding']!='identity';
+		websiteGraderAddCheck($checks,'compression','Text compression enabled','Misc',(bool)$ok,$ok?null:array(
+			'suggestion'=>'The home page is sent uncompressed. Enable gzip or Brotli on the web server for HTML, CSS and JavaScript.'
+		));
+	}
+	if(!count($pages)){return;}
+	$home=isset($pages[0]['body'])?$pages[0]['body']:'';
+	//who runs the site
+	$identity=false;
+	foreach(websiteGraderJsonLdBlocks($home) as $block){
+		if(websiteGraderHasIdentityNode(json_decode(trim($block),true))){$identity=true;break;}
+	}
+	websiteGraderAddCheck($checks,'orgschema','Organization/Person schema with sameAs','AIO',$identity,$identity?null:array(
+		'element'=>'<xmp style="margin:0px;">{ "@type": "Organization", "name": "...", "url": "...", "sameAs": ["https://..."] }</xmp>','suggestion'=>'The home page has no structured data naming the organization or person behind the site with sameAs links to official profiles. This helps engines identify you and connect mentions of you.'
+	));
+	//dates and question-style content anywhere on the crawled pages
+	$dated=false;$qa=false;
+	foreach($pages as $p){
+		$body=isset($p['body'])?$p['body']:'';
+		if(!$dated && preg_match('/"date(?:Published|Modified)"\s*:|article:(?:published|modified)_time|<time\b[^>]*\bdatetime\s*=/i',$body)){$dated=true;}
+		if(!$qa){
+			if(preg_match('/"@type"\s*:\s*"(?:FAQPage|QAPage)"/i',$body)){$qa=true;}
+			elseif(preg_match_all('#<(h[1-4]|summary)\b[^>]*>(.*?)</\1\s*>#si',websiteGraderVisibleHtml($body),$hm)){
+				foreach($hm[2] as $heading){
+					if(preg_match('/(\?|？)$/u',trim(html_entity_decode(strip_tags($heading),ENT_QUOTES)))){$qa=true;break;}
+				}
+			}
+		}
+	}
+	websiteGraderAddCheck($checks,'freshness','Content shows publish/update dates','AIO',$dated,$dated?null:array(
+		'element'=>'<xmp style="margin:0px;"><time datetime="2026-01-15">January 15, 2026</time></xmp>','suggestion'=>'No publish or update dates found on any crawled page. On articles and other time-sensitive content, show the date and add datePublished/dateModified - keep them honest.'
+	));
+	websiteGraderAddCheck($checks,'qacontent','Question-and-answer content','AIO',$qa,$qa?null:array(
+		'element'=>'<xmp style="margin:0px;"><h2>How much does it cost?</h2><p>Short, direct answer first...</p></xmp>','suggestion'=>'No question-style headings or FAQ markup found. Add real questions your visitors ask as headings, each followed immediately by a short direct answer.'
+	));
+	//about + contact linked from the home page (trust signals)
+	$about=(bool)preg_match('#<a\b[^>]*href\s*=\s*["\'][^"\']*about[^"\']*["\']|<a\b[^>]*>\s*about\b#i',$home);
+	$contact=(bool)preg_match('#<a\b[^>]*href\s*=\s*["\'][^"\']*(?:contact|mailto:|tel:)[^"\']*["\']|<a\b[^>]*>\s*contact\b#i',$home);
+	$ok=($about && $contact);
+	$missing=array();
+	if(!$about){$missing[]='an About page';}
+	if(!$contact){$missing[]='a way to contact you';}
+	websiteGraderAddCheck($checks,'aboutcontact','About &amp; contact linked from home','AIO',$ok,$ok?null:array(
+		'suggestion'=>'The home page does not link to '.implode(' or ',$missing).'. Showing who you are and how to reach you is a basic trust (E-E-A-T) signal.'
+	));
+	return;
 }
 
 /**
@@ -1110,7 +1446,7 @@ function websiteGraderRenderResults($grade,$checks,$social,$baseurl,$pages,$tech
 	$rtn.=websiteGraderRenderTabNav($checks,$tech);
 	$rtn.='<div class="wg_panel" id="wg_seo">'.websiteGraderRenderChecksTable($checks,'SEO','SEO &mdash; Page Checks').'</div>'.PHP_EOL;
 	$rtn.='<div class="wg_panel" id="wg_social" style="display:none;">'.websiteGraderRenderChecksTable($checks,'Social','Social / Open Graph').'</div>'.PHP_EOL;
-	$rtn.='<div class="wg_panel" id="wg_aio" style="display:none;">'.websiteGraderRenderChecksTable($checks,'AIO','AI Optimization (AIO)').'</div>'.PHP_EOL;
+	$rtn.='<div class="wg_panel" id="wg_aio" style="display:none;">'.websiteGraderRenderChecksTable($checks,'AIO','AI Search (AEO / GEO)').'</div>'.PHP_EOL;
 	$rtn.='<div class="wg_panel" id="wg_misc" style="display:none;">'.websiteGraderRenderChecksTable($checks,'Misc','Misc / Technical').'</div>'.PHP_EOL;
 	$rtn.='<div class="wg_panel" id="wg_tech" style="display:none;">'.websiteGraderRenderTechTable($tech).'</div>'.PHP_EOL;
 	$rtn.='<div class="wg_panel" id="wg_preview" style="display:none;">'.websiteGraderRenderSocialPreview($social).'</div>'.PHP_EOL;
@@ -1130,7 +1466,7 @@ function websiteGraderRenderTabNav($checks,$tech=array()){
 	$tabs=array(
 		array('id'=>'wg_seo','label'=>'SEO','cat'=>'SEO'),
 		array('id'=>'wg_social','label'=>'Open Graph','cat'=>'Social'),
-		array('id'=>'wg_aio','label'=>'AIO','cat'=>'AIO'),
+		array('id'=>'wg_aio','label'=>'AEO / GEO','cat'=>'AIO'),
 		array('id'=>'wg_misc','label'=>'Technical','cat'=>'Misc'),
 		array('id'=>'wg_tech','label'=>'Technology','cat'=>''),
 		array('id'=>'wg_preview','label'=>'Preview','cat'=>''),
@@ -1340,7 +1676,8 @@ function websiteGraderRenderAIPanel($baseurl,$pages,$checks,$grade,$social=array
  */
 function websiteGraderAIPrompt($baseurl,$pages,$checks,$grade,$social=array(),$tech=array()){
 	$lines=array();
-	$lines[]="# SEO & AI Optimization (AIO) audit for {$baseurl}";
+	$lines[]="# SEO, AEO & GEO audit for {$baseurl}";
+	$lines[]="(SEO = search engine, AEO = answer engine, GEO = generative engine optimization)";
 	$lines[]="";
 	$gradeplain=trim(html_entity_decode(preg_replace('/&mdash;/','-',$grade['label']),ENT_QUOTES));
 	$lines[]="Overall grade: {$grade['percent']}% (".$grade['letter'].") - {$gradeplain}. {$grade['pass']} of {$grade['total']} checks passed across ".count($pages)." crawled page(s).";
@@ -1392,7 +1729,7 @@ function websiteGraderAIPrompt($baseurl,$pages,$checks,$grade,$social=array(),$t
 	}
 	if(!$anyfail){
 		$lines[]="";
-		$lines[]="No failed checks — the site passed every SEO/AIO/Social check. Suggest any advanced, optional improvements (including social share-card polish) you would still recommend.";
+		$lines[]="No failed checks — the site passed every SEO/AEO/GEO/Social check. Suggest any advanced, optional improvements (including social share-card polish) you would still recommend.";
 	}
 	return implode("\n",$lines);
 }
@@ -1705,7 +2042,7 @@ function websiteGraderRobotsBlockedBots($robots,$bots){
  * @return string HTML
  */
 function websiteGraderEmailButton(){
-	return '<a href="#" class="wacss_button is-small" data-nav="/php/admin.php?_menu=website_grader&func=emailform" data-div="centerpop" data-title="Email SEO &amp; AIO Report" onclick="return wacss.nav(this);" title="Email this report to someone"><span class="icon-mail"></span> Email Report</a>';
+	return '<a href="#" class="wacss_button is-small" data-nav="/php/admin.php?_menu=website_grader&func=emailform" data-div="centerpop" data-title="Email SEO, AEO &amp; GEO Report" onclick="return wacss.nav(this);" title="Email this report to someone"><span class="icon-mail"></span> Email Report</a>';
 }
 
 /**
@@ -1735,8 +2072,8 @@ function websiteGraderDownloadReport(){
 	$safehost=preg_replace('/[^a-z0-9\.\-]+/i','-',(string)$host);
 	$safehost=trim($safehost,'-');
 	if(!strlen($safehost)){$safehost='site';}
-	$zipname="{$safehost}-seo-aio-report-".date('Y-m-d').'.zip';
-	$zippath=rtrim(sys_get_temp_dir(),'/\\').DIRECTORY_SEPARATOR.'seo-aio-report-'.$safehost.'-'.getmypid().'-'.mt_rand(1000,9999).'.zip';
+	$zipname="{$safehost}-seo-aeo-geo-report-".date('Y-m-d').'.zip';
+	$zippath=rtrim(sys_get_temp_dir(),'/\\').DIRECTORY_SEPARATOR.'seo-aeo-geo-report-'.$safehost.'-'.getmypid().'-'.mt_rand(1000,9999).'.zip';
 	$zip=new ZipArchive();
 	if($zip->open($zippath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true){
 		header('Content-type: text/plain');
@@ -1744,7 +2081,7 @@ function websiteGraderDownloadReport(){
 		exit;
 	}
 	$reporthtml=websiteGraderEmailHTML($rep);
-	$reportdoc='<!doctype html>'.PHP_EOL.'<html><head><meta charset="utf-8" /><title>SEO &amp; AIO Report: '.encodeHtml((string)$host).'</title></head><body style="margin:0;padding:20px;background:#fff;">'.PHP_EOL.$reporthtml.'</body></html>';
+	$reportdoc='<!doctype html>'.PHP_EOL.'<html><head><meta charset="utf-8" /><title>SEO, AEO &amp; GEO Report: '.encodeHtml((string)$host).'</title></head><body style="margin:0;padding:20px;background:#fff;">'.PHP_EOL.$reporthtml.'</body></html>';
 	$zip->addFromString('report.html',$reportdoc);
 	if(websiteGraderHasFailures($rep['checks'])){
 		$prompt=websiteGraderAIPrompt($rep['baseurl'],$rep['pages'],$rep['checks'],$rep['grade'],$rep['social'],isset($rep['tech'])?$rep['tech']:array());
@@ -1900,7 +2237,7 @@ function websiteGraderHasFailures($checks){
 function websiteGraderWriteFixFile($host,$prompt){
 	$safe=preg_replace('/[^a-z0-9\.\-]/i','_',$host);
 	if(!strlen($safe)){$safe='site';}
-	$file=rtrim(sys_get_temp_dir(),'/\\').DIRECTORY_SEPARATOR.'seo-aio-fixes-'.$safe.'-'.getmypid().'.md';
+	$file=rtrim(sys_get_temp_dir(),'/\\').DIRECTORY_SEPARATOR.'seo-aeo-geo-fixes-'.$safe.'-'.getmypid().'.md';
 	$ok=setFileContents($file,$prompt);
 	return is_file($file)?$file:'';
 }
@@ -1935,7 +2272,7 @@ function websiteGraderSendReport(){
 		return '<div class="w_danger" style="padding:8px 0;"><span class="icon-warning"></span> No valid sender address is configured (config.xml <b>email_from</b>). Cannot send mail from this site.</div>';
 	}
 	$fromheader=strlen($fromname)?($fromname.' <'.$from.'>'):$from;
-	$subject='SEO & AIO Report: '.$host.' — '.$rep['grade']['percent'].'% (Grade '.$rep['grade']['letter'].')';
+	$subject='SEO, AEO & GEO Report: '.$host.' — '.$rep['grade']['percent'].'% (Grade '.$rep['grade']['letter'].')';
 	$message=websiteGraderEmailHTML($rep,$note,$fromname,$toname);
 	$mailopts=array('to'=>$to,'from'=>$fromheader,'subject'=>$subject,'message'=>$message);
 	if(isEmail($replyto)){$mailopts['reply-to']=$replyto;}
@@ -1980,7 +2317,7 @@ function websiteGraderEmailHTML($rep,$note='',$fromname='',$toname=''){
 	$h='<div style="'.$font.'max-width:640px;margin:0 auto;color:#1d2129;font-size:14px;line-height:1.5;">'.PHP_EOL;
 	//header
 	$h.='<div style="border-bottom:3px solid '.$color.';padding-bottom:10px;margin-bottom:16px;">';
-	$h.='<div style="font-size:12px;letter-spacing:.5px;color:#8a9099;text-transform:uppercase;">SEO &amp; AI Optimization Report</div>';
+	$h.='<div style="font-size:12px;letter-spacing:.5px;color:#8a9099;text-transform:uppercase;">SEO, AEO &amp; GEO Report</div>';
 	$h.='<div style="font-size:22px;font-weight:700;color:#1d2129;">'.encodeHtml($host).'</div>';
 	$excluded=isset($rep['excluded']) && is_array($rep['excluded'])?$rep['excluded']:array();
 	$crawlseconds=isset($rep['crawlseconds'])?(float)$rep['crawlseconds']:0;
@@ -2054,11 +2391,11 @@ function websiteGraderEmailHTML($rep,$note='',$fromname='',$toname=''){
 	}
 	if($anyfail){
 		$h.='<div style="font-size:16px;font-weight:700;margin-bottom:6px;">Issues to fix</div>'.PHP_EOL;
-		$h.='<div style="background:#fff8e6;border:1px solid #f0e0b0;border-radius:8px;padding:10px 12px;margin-bottom:12px;color:#8a6d00;font-size:13px;">📎 An AI-ready fix file (<b>seo-aio-fixes-'.encodeHtml($host).'.md</b>) is attached. Paste its contents into Claude, ChatGPT, or any AI assistant to generate the exact HTML, meta tags, and structured data to fix every item below.</div>'.PHP_EOL;
+		$h.='<div style="background:#fff8e6;border:1px solid #f0e0b0;border-radius:8px;padding:10px 12px;margin-bottom:12px;color:#8a6d00;font-size:13px;">📎 An AI-ready fix file (<b>seo-aeo-geo-fixes-'.encodeHtml($host).'.md</b>) is attached. Paste its contents into Claude, ChatGPT, or any AI assistant to generate the exact HTML, meta tags, and structured data to fix every item below.</div>'.PHP_EOL;
 		$h.=$fh;
 	}
 	else{
-		$h.='<div style="background:#eafbea;border:1px solid #bfe6bf;border-radius:8px;padding:12px 14px;color:#1f7a1f;margin-bottom:14px;">✓ Every SEO, Social, AIO, and technical check passed — no issues found.</div>'.PHP_EOL;
+		$h.='<div style="background:#eafbea;border:1px solid #bfe6bf;border-radius:8px;padding:12px 14px;color:#1f7a1f;margin-bottom:14px;">✓ Every SEO, Social, AEO/GEO, and technical check passed — no issues found.</div>'.PHP_EOL;
 	}
 	//pages excluded from checks (robots.txt / noindex) - reported separately, not as failures
 	if(count($excluded)){
@@ -2100,7 +2437,7 @@ function websiteGraderEmailHTML($rep,$note='',$fromname='',$toname=''){
 	//jargon (Open Graph, canonical, JSON-LD, etc.) without padding the email with unused entries
 	$glossaryrows='';
 	foreach(websiteGraderTermsGlossary() as $gkey=>$g){
-		if(!isset($checks[$gkey])){continue;}
+		if(!isset($checks[$gkey]) && !in_array($gkey,array('seo','aeo','geo'))){continue;}
 		$glossaryrows.='<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1d2129;">'.encodeHtml($g['term']).'</span> &mdash; <span style="color:#4a5560;">'.encodeHtml($g['def']).'</span></div>'.PHP_EOL;
 	}
 	if(strlen($glossaryrows)){

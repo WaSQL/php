@@ -2,7 +2,7 @@
 /*
 	Website Checker controller (thin): route on $_REQUEST['func'].
 	  - default (no func) : show the URL entry form (view: default)
-	  - func=run          : crawl the entered URL, run SEO/AIO/misc checks,
+	  - func=run          : crawl the entered URL, run SEO/AEO/GEO/misc checks,
 	                         build results, and render the AJAX partial (view: result)
 	All the real work lives in website_grader_functions.php.
 */
@@ -93,7 +93,7 @@
 				$redirectnotice="Graded from a local copy of {$starturl} ({$localabspath}) — that site blocks automated crawling, so only that saved page could be checked. Site-wide checks (robots.txt, sitemap.xml, llms.txt, HTTPS/www redirects, favicon) were still tested by contacting the live site directly, and may fail here too if the whole domain blocks automated requests.";
 			}
 			//run all checks, grade them, gather the social preview data, and fingerprint the tech stack
-			$checks=websiteGraderRunChecks($baseurl,$pages,$crawl['robots'],$excludedpages);
+			$checks=websiteGraderRunChecks($baseurl,$pages,$crawl['robots'],$excludedpages,isset($crawl['broken'])?$crawl['broken']:null);
 			$grade=websiteGraderGrade($checks);
 			$social=count($pages)?websiteGraderSocialData($pages[0],$baseurl):array();
 			$tech=websiteGraderDetectTech($pages,$crawl['robots'],(string)parse_url($baseurl,PHP_URL_HOST));

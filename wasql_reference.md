@@ -26,7 +26,7 @@ This is the companion to `CLAUDE.md`. `CLAUDE.md` holds the always-relevant rule
 | A table/column that reads back empty for no reason | [Reserved word as a column name](#a-reserved-word-as-a-column-name-makes-a-table-unreadable-verified-2026-08-18) |
 | A page's own css/js not applying where expected | [Page css/js are page-scoped](#a-pages-cssjs-are-page-scoped--shared-styles-belong-in-the-template) |
 | Calling an external JSON REST API from PHP | [Calling a JSON REST API](#calling-a-json-rest-api--use-postjson-its-limit-is-post-only-verified-2026-08-18) |
-| Building/finishing a new site — SEO & AI-optimization baseline | [SEO & AI-Optimization (AIO) baseline](#seo--ai-optimization-aio-baseline-for-every-new-site) |
+| Building/finishing a new site — SEO, AEO & GEO baseline | [SEO, AEO & GEO baseline](#seo-aeo--geo-baseline-for-every-new-site) |
 
 ---
 
@@ -448,7 +448,7 @@ Now the `tiles` view body reads `$rearviewModel` unchanged in both paths. Withou
 - `_pages` has two independent, equally-live routes to the same record: the URL segment is matched against `name` **OR** `permalink` (`WHERE permalink='{$view}' OR name='{$view}'` in `php/index.php`'s page lookup). Either one resolves the page — `permalink` isn't just a cosmetic/SEO field, it's a second exact-match route.
 - **This bites raw-text endpoints with a dotted extension** (`robots.txt`, `sitemap.xml`, `llms.txt`, a `.well-known/...` file, etc.). If the page's `name` is the bare word (`sitemap`) and its `permalink` happens to hold a *different* extension than the URL being requested (e.g. `permalink='sitemap.txt'` but the crawler/browser requests `/sitemap.xml`), the lookup matches neither `name` nor `permalink` and 404s — even though `/sitemap` (no extension, matching `name` directly) works fine. The fix is exact: set `permalink` to the *literal full string* the URL will actually contain (`sitemap.xml`, not `sitemap` or `sitemap.txt`).
 - **A page added via WaMCP's `addpage` tool (or the admin "Add New" screen) may seed `permalink` with a stub value that doesn't match your intended route** — don't assume it's blank. Always check/set `permalink` explicitly for any page meant to be reached by a URL with a file extension, and verify live (`curl`/`Invoke-WebRequest` the exact URL you documented, e.g. in `robots.txt`'s `Sitemap:` line) rather than trusting that the bare page name resolving means the extensioned URL does too.
-- **A bare `href="sms:…"`/`href="tel:…"` link can spawn unbounded thin/duplicate pages under an SEO crawler.** Some crawlers (confirmed with a real AIO auditor) don't recognize less-common URI schemes like `sms:` and resolve the href as a *relative path off the current directory* instead of an absolute URI — `href="sms:5551234567"` on `/doc/callings` becomes a crawled `/doc/sms:5551234567`. If that action falls through to a page's `default:` case, every phone number on the page becomes its own indexable-looking blank page (one per record — unbounded). Fix at the **template-function** level (same head-before-controller access to `global $PASSTHRU;` as `templateMetaTitle`): have `templateMetaRobots()` check `$PASSTHRU[0]` against the page's known/whitelisted actions and return `'noindex, nofollow'` for anything else, so the flood is excluded regardless of how many a crawler manages to guess. Belt-and-suspenders: also add `rel="nofollow"` to the `sms:`/`tel:` anchors themselves. Note the audit tool itself will likely keep "failing" those URLs in its own report the same way it flags an intentionally-`noindex`'d private page (e.g. a login-gated portal) — that's the tool not honoring the robots meta, not a sign the fix didn't work; verify with `curl` against the live `<meta name="robots">` output instead of re-running the audit.
+- **A bare `href="sms:…"`/`href="tel:…"` link can spawn unbounded thin/duplicate pages under an SEO crawler.** Some crawlers (confirmed with a real SEO auditor) don't recognize less-common URI schemes like `sms:` and resolve the href as a *relative path off the current directory* instead of an absolute URI — `href="sms:5551234567"` on `/doc/callings` becomes a crawled `/doc/sms:5551234567`. If that action falls through to a page's `default:` case, every phone number on the page becomes its own indexable-looking blank page (one per record — unbounded). Fix at the **template-function** level (same head-before-controller access to `global $PASSTHRU;` as `templateMetaTitle`): have `templateMetaRobots()` check `$PASSTHRU[0]` against the page's known/whitelisted actions and return `'noindex, nofollow'` for anything else, so the flood is excluded regardless of how many a crawler manages to guess. Belt-and-suspenders: also add `rel="nofollow"` to the `sms:`/`tel:` anchors themselves. Note the audit tool itself will likely keep "failing" those URLs in its own report the same way it flags an intentionally-`noindex`'d private page (e.g. a login-gated portal) — that's the tool not honoring the robots meta, not a sign the fix didn't work; verify with `curl` against the live `<meta name="robots">` output instead of re-running the audit.
 - **`wardClamp($s,$min,$max,$pad)`-style length-clamp helpers: an empty-string `$pad` silently disables padding.** A common pattern (`if(strlen($s)<$min && strlen($pad)){...pad...}`) means passing `''` as pad makes the `strlen($pad)` check always false, so a too-short string can never reach `$min` — it'll keep failing a "title too short" SEO check no matter what. Always pass real fallback text as the pad argument, even in a branch you don't expect to hit the minimum often.
 
 ### ⚠ A URL path segment can never contain a space — Apache 403s before PHP runs
@@ -1130,19 +1130,29 @@ commonBlockedIpsCheck();   // 403s a blocked/probing client before any page work
 
 **Not yet built:** auto-expiry of stale entries, CIDR matching.
 
-## SEO & AI-Optimization (AIO) baseline for every new site
-Verified against a real third-party SEO/AIO audit run on a freshly-scaffolded site (apptly, 2026-09) that scored 54% (13/24) on default admin-UI stub content — every failure below is a real, common gap in a brand-new WaSQL site, not a hypothetical. **Treat this as a checklist to close out before calling a new site "done,"** the same way you'd check auth or responsive layout. All fixes are page/template-level (data + code), nothing in `php/`.
+## SEO, AEO & GEO baseline for every new site
+**Terms:** SEO = Search Engine Optimization (rank in search results); AEO = Answer Engine Optimization (be picked as the direct answer: snippets, voice); GEO = Generative Engine Optimization (be cited in AI-written answers). AEO and GEO overlap heavily and build on SEO.
+
+Verified against a real third-party SEO/AI audit run on a freshly-scaffolded site (apptly, 2026-09) that scored 54% (13/24) on default admin-UI stub content — every failure below is a real, common gap in a brand-new WaSQL site, not a hypothetical. **Treat this as a checklist to close out before calling a new site "done,"** the same way you'd check auth or responsive layout. All fixes are page/template-level (data + code), nothing in `php/`.
 
 ### The checklist
 - [ ] `<title>` 40–80 chars, page-specific (not "Home")
 - [ ] `<meta name="description">` 140–160 chars
-- [ ] `<meta name="robots" content="index, follow">`
+- [ ] `<meta name="robots">`: `noindex` on private pages (optional elsewhere, since `index, follow` is the default; never `nosnippet`/`max-snippet:0` on public pages)
 - [ ] `<meta name="author" content="...">`
 - [ ] Open Graph: `og:title/description/site_name/url/type`, plus a **real, loading** `og:image` at **1200×630** with `og:image:width`/`og:image:height`
 - [ ] Twitter/X: `twitter:card` = `summary_large_image` (not `summary`), `twitter:image` (not the legacy `twitter:image:src`), `twitter:title/description/site`
 - [ ] JSON-LD `Organization` + `WebSite` (site-wide), `FAQPage` on any page that answers common questions, `BreadcrumbList` on any page with real hierarchy (category/product-style — skip it on a single flat marketing page, it isn't a real gap there)
 - [ ] `/robots.txt`, `/sitemap.xml`, `/llms.txt` all resolve (not 404)
 - [ ] `www` → bare host (or vice versa, pick one) actually redirects
+- [ ] Missing pages return a real 404, not a 200 "page not found" (soft 404)
+- [ ] No broken internal links; descriptive link text (no "click here", no unlabeled icon links)
+- [ ] Main content is in the served HTML (200+ words on content pages) since many AI crawlers do not run JavaScript
+- [ ] Images have `width`/`height`; scripts in `<head>` use `defer`/`async`; no `http://` assets; compression on
+- [ ] Home page JSON-LD names the organization/person with `sameAs`; About and contact links present
+- [ ] Articles show honest publish/update dates; real visitor questions as headings with a short direct answer
+
+Verify with the backend Website Checker (`?_menu=website_grader`) or the wamcp `website_grade` tool. `llms.txt` is optional: Google Search does not use it.
 
 ### Title / description / robots / author — template functions + per-page data
 Give the template's `functions` field real fallbacks (not `return '';`) so a page that never got custom SEO fields still passes, and fix the specific page's `_pages.title`/`meta_description` columns (these are plain columns, not something the PostEdit file mirror carries — see the self-heal pattern below for how to set them from code):
