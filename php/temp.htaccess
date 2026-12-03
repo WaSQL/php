@@ -1,3 +1,6 @@
+# TEMPLATE: php/index.php copies this to php/temp/.htaccess at runtime. Edit it HERE - never commit a file inside
+# php/temp (a git pull writing into it replaces a symlinked php/temp with a root-owned folder).
+#
 # php/temp is WaSQL's scratch AND public download folder (export CSVs, SQL Prompt downloads, wasql_temp_path
 # uploads, QR codes...), so it cannot be closed entirely. Instead: nothing here may ever run, and runtime
 # secrets / internal state are never served. Data downloads (.csv, .xlsx, .png, .pdf, .zip, ...) keep working.
