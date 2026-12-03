@@ -1,4 +1,5 @@
-temp
+/temp/*
+!/temp/.htaccess
 cron.log
 wasql-icons.php
 crontab2csv.conf

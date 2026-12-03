@@ -43,7 +43,11 @@ import java.util.concurrent.atomic.AtomicLong
 // thread, so the pool must be big enough that those waits never delay quick queries, other databases or /status.
 // Idle threads exit after 60s, so a large number costs nothing while the server is quiet.
 @Field int    THREADS         = (System.getenv('WASQL_GROOVY_THREADS') ?: '128').toInteger()
-@Field int    MAX_BODY_MB     = (System.getenv('WASQL_GROOVY_MAX_BODY_MB') ?: '16').toInteger()
+// /eval (arbitrary Groovy for any token holder). WASQL_GROOVY_EVAL=0 (or false/no/off) disables it; default on.
+@Field boolean EVAL_ENABLED   = !((System.getenv('WASQL_GROOVY_EVAL') ?: '1').trim().toLowerCase() in ['0', 'false', 'no', 'off'])
+// Extra one-off threads allowed once all THREADS are busy and the 512-slot queue is full. Past this, requests get 503.
+@Field int    OVERFLOW_MAX    = (System.getenv('WASQL_GROOVY_OVERFLOW_MAX') ?: '32').toInteger()
+@Field int    MAX_BODY_MB     =(System.getenv('WASQL_GROOVY_MAX_BODY_MB') ?: '16').toInteger()
 @Field long   IDLE_TIMEOUT_MS = { def m = System.getenv('WASQL_GROOVY_IDLE_MINUTES'); m ? m.toLong() * 60_000L : 60L * 60_000L }()
 @Field String SCRIPT_DIR      = new File(getClass().protectionDomain.codeSource.location.path).parent
 @Field File   PID_FILE        = new File(System.getenv('WASQL_GROOVY_PID_FILE')   ?: (SCRIPT_DIR + '/server.pid'))
@@ -248,6 +252,82 @@ Object loadModule(String name) {
             Thread.currentThread().contextClassLoader = savedCL
         }
     }
+}
+
+//---------- begin function queryFileDirs
+/**
+* @describe the folders /queryfile may write into: this install's php/temp and php/temp2, plus any listed in
+*	WASQL_GROOVY_FILE_DIRS (separated by the OS path separator - ':' on Linux, ';' on Windows). Canonical paths, so a
+*	symlinked temp folder (e.g. php/temp -> /webdata/tempdata) matches either way and '..' cannot climb out
+* @return list
+*	canonical folder paths
+*/
+List queryFileDirs() {
+    def root = new File(SCRIPT_DIR).absoluteFile.parentFile     // groovy/.. = the WaSQL install
+    def dirs = [new File(root, 'php/temp'), new File(root, 'php/temp2')]
+    (System.getenv('WASQL_GROOVY_FILE_DIRS') ?: '').split(java.util.regex.Pattern.quote(File.pathSeparator)).each { d ->
+        if (d.trim()) dirs << new File(d.trim())
+    }
+    return dirs.collect { it.canonicalPath }
+}
+
+//---------- begin function checkQueryFilePath
+/**
+* @describe validates a /queryfile filename: it must sit inside one of queryFileDirs() and must not have a script
+*	extension. php/temp is served by the web server, so without this a query whose output looks like PHP could be
+*	written as x.php there and then requested over HTTP - and any other path the JVM can write was fair game too
+* @param params filename string
+* @return string
+*	the canonical path to write
+* @usage
+*	req.filename = checkQueryFilePath(req.filename as String)
+*/
+String checkQueryFilePath(String filename) {
+    def f = new File(filename)
+    if (!f.isAbsolute()) throw new SecurityException("filename must be an absolute path inside ${queryFileDirs().join(' or ')}")
+    String target = f.canonicalPath
+    def dirs = queryFileDirs()
+    if (!dirs.any { d -> target.startsWith(d + File.separator) }) {
+        throw new SecurityException("filename '${filename}' is outside the folders /queryfile may write to (${dirs.join(', ')}). Write under php/temp, or add the folder to WASQL_GROOVY_FILE_DIRS.".toString())
+    }
+    String name = f.name.toLowerCase()
+    def blocked = ['.php', '.phtml', '.phar', '.php3', '.php4', '.php5', '.php7', '.php8', '.pht', '.shtml',
+                   '.htaccess', '.htpasswd', '.cgi', '.pl', '.py', '.sh', '.jsp', '.asp', '.aspx', '.exe', '.bat', '.cmd']
+    if (name.startsWith('.ht') || blocked.any { name.endsWith(it) || name.contains(it + '.') }) {
+        throw new SecurityException("filename '${f.name}' has a script extension - /queryfile only writes data files such as .csv".toString())
+    }
+    return target
+}
+
+//---------- begin function caseInsensitiveDbMap
+/**
+* @describe copies config.xml's databases into a map keyed case-insensitively. PHP lowercases database names
+*	(config.php) but config.xml may say name="CTree_Prod"; an exact-case lookup answered "not found", which made PHP
+*	call /reload - retiring every pool - on every single query
+* @param params m Map - database name -> settings, as parsed from config.xml
+* @return map
+*	TreeMap with String.CASE_INSENSITIVE_ORDER
+* @usage
+*	DATABASE = caseInsensitiveDbMap(cfg.DATABASE as Map)
+*/
+Map caseInsensitiveDbMap(Map m) {
+    def out = new TreeMap<String, Object>(String.CASE_INSENSITIVE_ORDER)
+    (m ?: [:]).each { k, v -> if (k != null) out.put(k.toString(), v) }
+    return out
+}
+
+//---------- begin function canonicalDbName
+/**
+* @describe the database name exactly as config.xml spells it (DATABASE is case-insensitive), or the name as given if unknown
+* @param params dbname string
+* @return string
+* @usage
+*	dbname = canonicalDbName(dbname)
+*/
+String canonicalDbName(String dbname) {
+    if (dbname == null) return null
+    def k = DATABASE.keySet().find { it.toString().equalsIgnoreCase(dbname) }
+    return k != null ? k.toString() : dbname
 }
 
 //---------- begin function resolveDriver
@@ -694,6 +774,7 @@ String wrapErr(String msg) {
 */
 int errorCode(Exception e) {
     if (e instanceof BusyException || e instanceof java.sql.SQLTransientConnectionException) return 503
+    if (e instanceof SecurityException) return 403      // e.g. a /queryfile path outside the allowed folders
     (e instanceof IllegalArgumentException
   || e instanceof java.sql.SQLSyntaxErrorException
   || e instanceof UnsupportedOperationException) ? 400 : 500
@@ -744,6 +825,7 @@ Map dbSlotLimits(Map dbconf) {
 *	def rows = withDbSlot(dbname) { drv.driver.queryResults(query, callerTimeout(drv.params)) }
 */
 def withDbSlot(String dbname, Closure body) {
+    dbname = canonicalDbName(dbname)    // one semaphore per database whatever casing the caller used, or caps could be bypassed
     def caps = dbSlotLimits(DATABASE[dbname] as Map)
     if (caps.db <= 0) return body.call()
     def entry = INFLIGHT[Thread.currentThread()]
@@ -880,7 +962,14 @@ void doShutdown(String reason) {
 def route(String path, Closure handler) {
     serverRef.createContext(path, { HttpExchange ex ->
         def t = Thread.currentThread()
+        // past the overflow cap (see overflowPolicy): answer 503 at once instead of piling up another long-lived thread
+        if (t.name.startsWith('wasql-shed-')) {
+            try { respond(ex, 503, wrapErr("Busy: the Groovy server is saturated (${THREADS} threads busy, queue full, ${OVERFLOW_MAX} overflow threads in use). Try again shortly.".toString())) }
+            catch (Exception ignored) { try { ex.close() } catch (Exception ignored2) {} }
+            return
+        }
         def entry = new java.util.concurrent.ConcurrentHashMap<String, Object>()
+        entry.id       = REQUEST_SEQ.incrementAndGet()   // unique per request - thread names are reused, so cancels match on this
         entry.ctx      = path
         entry.path     = ex.requestURI.path
         entry.started  = System.currentTimeMillis()
@@ -917,7 +1006,8 @@ def route(String path, Closure handler) {
 // endpoints are only counted per endpoint, and /status + /stats are not counted at all.
 @Field final Object STATS_LOCK = new Object()
 @Field Map STATS = null
-@Field List WORK_ENDPOINTS = ['/query/', '/queryfile/', '/execute/', '/executeps/', '/meta/', '/eval']
+@Field final java.util.concurrent.atomic.AtomicLong REQUEST_SEQ = new java.util.concurrent.atomic.AtomicLong(0)
+@Field List WORK_ENDPOINTS =['/query/', '/queryfile/', '/execute/', '/executeps/', '/meta/', '/eval']
 // the monitoring/admin calls Groovy Manager itself makes - never counted
 @Field List UNCOUNTED_ENDPOINTS = ['/status', '/stats', '/errors', '/cancel']
 @Field int  ERROR_LOG_MAX = 200
@@ -1258,7 +1348,26 @@ def poolFor(String name, String url, Properties props, String driverClass, Map s
 */
 void closePoolAsync(ds, String why) {
     if (ds == null) return
-    CANCEL_POOL.submit({ try { ds.close(); log("Pool closed (${why})") } catch (Throwable t) { log("Pool close error: ${t}") } } as Runnable)
+    CANCEL_POOL.submit({
+        try {
+            // HikariDataSource.close() ABORTS connections still borrowed, which would kill queries running when
+            // /reload or a config change retired the pool. So first drop the idle ones and wait (up to 60 min) for
+            // the borrowed ones to come back. Requests already holding this pool keep working meanwhile; new
+            // requests get the new pool. On shutdown there is nothing to wait for.
+            if (why != 'shutdown') {
+                try { ds.hikariPoolMXBean?.softEvictConnections() } catch (Throwable ignored) {}
+                long deadline = System.currentTimeMillis() + 60L * 60_000L
+                while (System.currentTimeMillis() < deadline) {
+                    int active = 0
+                    try { active = (ds.hikariPoolMXBean?.activeConnections ?: 0) as int } catch (Throwable ignored) {}
+                    if (active <= 0) break
+                    Thread.sleep(1000L)
+                }
+            }
+            ds.close()
+            log("Pool closed (${why})")
+        } catch (Throwable t) { log("Pool close error: ${t}") }
+    } as Runnable)
 }
 
 //---------- begin function closeAllPools
@@ -1294,37 +1403,101 @@ List poolStatus() {
     t
 } as java.util.concurrent.ThreadFactory)
 
+//---------- begin function forceCloseDriverSockets
+/**
+* @describe last resort for a cancel: finds the java.net.Socket(s) a JDBC driver holds internally (by reflection,
+*	walking the driver's own objects a few levels deep) and closes them. A thread blocked in a socket read is not
+*	interruptible, and some drivers' close() waits for the running statement (c-tree: CtreeConnection.close() is
+*	synchronized, the socket sits in SQLXApi.clientSocket / CtreeSQLTransportImpl.socket), so this is the only way
+*	to free the request thread before the database server answers. Closing is done on CANCEL_POOL, capped at 5s.
+*	Only frees OUR side - the database server may finish the statement anyway.
+* @param params conn java.sql.Connection - the physical (unwrapped) driver connection
+* @return integer
+*	number of sockets closed; 0 = none found; -1 = found, but closing them did not finish within 5s
+* @usage
+*	int killed = forceCloseDriverSockets(conn.unwrap(java.sql.Connection))
+*/
+int forceCloseDriverSockets(Object conn) {
+    if (conn == null) return 0
+    def sockets = []
+    def seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap())
+    // Only walk the DRIVER'S OWN classes (same first two package segments as the connection, e.g. 'ctree.jdbc.'),
+    // never JDK, Groovy or pool internals - so a reference to some shared object cannot lead to another connection's socket
+    def parts = conn.getClass().name.tokenize('.')
+    String driverPkg = parts.size() > 2 ? parts.take(2).join('.') + '.' : parts.size() == 2 ? parts[0] + '.' : ''
+    def platform = ['java.', 'javax.', 'jdk.', 'sun.', 'com.sun.', 'groovy.', 'org.codehaus.', 'org.apache.groovy.', 'com.zaxxer.']
+    def skip = { Class c -> c == null || c.isPrimitive() || c.isArray() || c.isEnum() ||
+        !c.name.startsWith(driverPkg) || platform.any { c.name.startsWith(it) } }
+    def walk
+    walk = { Object o, int depth ->
+        if (o == null || depth > 4 || !seen.add(o)) return
+        if (o instanceof java.net.Socket) { sockets << o; return }
+        if (skip(o.getClass())) return
+        for (Class c = o.getClass(); c != null && !skip(c); c = c.superclass) {
+            for (java.lang.reflect.Field f : c.declaredFields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers) || f.type.isPrimitive()) continue
+                try { f.setAccessible(true); walk(f.get(o), depth + 1) } catch (Throwable ignored) {}
+            }
+        }
+    }
+    try { walk(conn, 0) } catch (Throwable ignored) {}
+    if (!sockets) return 0
+    // Socket.close() should not block, but run it off this thread with the same 5s cap so a cancel can never hang
+    def future = CANCEL_POOL.submit({
+        int n = 0
+        sockets.each { s ->
+            try { if (!s.isClosed()) { s.close(); n++ } } catch (Throwable ignored) {}
+        }
+        return n
+    } as java.util.concurrent.Callable)
+    try { return future.get(5, TimeUnit.SECONDS) as int }
+    catch (Throwable ignored) { future.cancel(true); return -1 }
+}
+
 //---------- begin function cancelRequest
 /**
 * @describe cancels an in-flight request: aborts its tracked JDBC connections (Connection.abort, falling back to close - each capped at 5s so a blocking driver cannot hang this call) and interrupts its thread (ends sleeps/waits, e.g. in /eval). The request then fails with "Cancelled from Groovy Manager". Whether a blocked driver read actually ends depends on the driver honouring abort/close
-* @param params threadName string
+* @param params threadName string, reason string, requestId long
 *	threadName: handler thread name from /status, e.g. 'wasql-handler-7'
+*	reason: logged and returned to the cancelled request's caller
+*	requestId: the request's id from /status (0 = any request on that thread). Thread names are REUSED by the pool, so
+*	without it a cancel issued for a request that has since finished would hit whatever that thread is running now
 * @return map
-*	[cancelled: boolean, thread, path, detail, connections: list of per-connection outcomes] or [cancelled: false, error]
+*	[cancelled: boolean, thread, id, path, detail, connections: list of per-connection outcomes] or [cancelled: false, error]
 * @usage
-*	respond(ex, 200, JSON.toJson(cancelRequest('wasql-handler-7')))
+*	respond(ex, 200, JSON.toJson(cancelRequest('wasql-handler-7', 'Cancelled from Groovy Manager', 42L)))
 */
-Map cancelRequest(String threadName, String reason = 'Cancelled from Groovy Manager') {
+Map cancelRequest(String threadName, String reason = 'Cancelled from Groovy Manager', long requestId = 0L) {
     def found = INFLIGHT.find { Thread t, Map e -> t.name == threadName }
     if (found == null) return [cancelled: false, error: "No request is running on thread ${threadName} - it may already have finished"]
     Thread t = found.key
     Map e = found.value
+    if (requestId > 0 && ((e.id ?: 0) as long) != requestId) {
+        return [cancelled: false, error: "Request ${requestId} on thread ${threadName} has already finished - that thread is now running a different request (${e.id}), which was left alone"]
+    }
     e.cancelReason = reason
     e.cancelled = true
     def outcomes = []
     (e.conns ?: []).each { conn ->
+        // stop as soon as the thread has moved on to another request - its connections are not ours to kill
+        if (!INFLIGHT[t].is(e)) { outcomes << 'skipped: request already finished'; return }
         // A POOLED connection must never simply be close()d: that hands it back to the pool while its query is still
         // running, and the next caller would be given a busy connection. So tell the pool to discard it, then kill the
         // physical connection underneath the pool's wrapper. A pooled connection this request has already returned
-        // (isClosed) is left alone - it may be in use by someone else by now.
+        // (isClosed) is left alone - it may be in use by someone else by now. Once evicted, Hikari never hands that
+        // physical connection out again, so killing it is safe; if the eviction did not succeed, it is not touched.
         def pool = e.pooledDs?.get(conn)
         def target = conn
-        if (pool != null) {
+        boolean pooled = pool != null
+        if (pooled) {
             try {
                 if (conn.isClosed()) return
                 pool.evictConnection(conn)
                 target = conn.unwrap(java.sql.Connection)
-            } catch (Throwable ignored) {}
+            } catch (Throwable ex) {
+                outcomes << "skipped pooled connection: could not evict it (${ex.message})".toString()
+                return
+            }
         }
         // abort, then close as well: some drivers (c-tree) accept abort() without stopping anything
         def future = CANCEL_POOL.submit({
@@ -1334,21 +1507,35 @@ Map cancelRequest(String threadName, String reason = 'Cancelled from Groovy Mana
             return done ? done.join('+') : 'abort and close both unsupported'
         } as java.util.concurrent.Callable)
         try { outcomes << future.get(5, TimeUnit.SECONDS) }
-        catch (java.util.concurrent.TimeoutException te) { outcomes << 'driver did not release the connection within 5s' }
+        catch (java.util.concurrent.TimeoutException te) {
+            future.cancel(true)     // don't leave the abort task holding a CANCEL_POOL thread forever
+            // abort/close is stuck behind the running query (c-tree's close() is synchronized with executeDirect), so
+            // the query thread is still blocked in a socket read that an interrupt cannot end. Close the driver's own
+            // socket underneath it: the blocked read throws at once and the request unwinds. Re-check first - those
+            // 5 seconds are long enough for the request to have finished and the thread to be serving someone else.
+            if (!INFLIGHT[t].is(e) || (pooled && conn.isClosed())) {
+                outcomes << 'driver did not release the connection within 5s - request finished meanwhile, socket left alone'
+                return
+            }
+            int killed = forceCloseDriverSockets(target)
+            outcomes << (killed > 0 ? "driver did not release the connection within 5s - socket force-closed (${killed})".toString()
+                       : killed < 0 ? 'driver did not release the connection within 5s - socket close also timed out'
+                       :              'driver did not release the connection within 5s - no driver socket found')
+        }
         catch (Exception x) { outcomes << "failed: ${x.message}".toString() }
     }
     // Interrupt only as a fallback - when no connection could be aborted/closed (e.g. /eval, or nothing tracked).
     // An aborted connection already makes the driver throw, and an interrupt flag left set on the handler thread
     // would close the HTTP socket when the error response is written (NIO ClosedByInterruptException), so the
     // caller got "Empty reply from server" instead of the cancelled error. respondAs also clears the flag.
-    boolean released = outcomes.any { it.contains('aborted') || it.contains('closed') }
+    boolean released = outcomes.any { it.contains('aborted') || it.contains('+closed') || it == 'closed' || it.contains('force-closed') }
     boolean interrupted = false
     if (!released && INFLIGHT[t].is(e)) {     // only if the thread is still on THIS request
         t.interrupt()
         interrupted = true
     }
-    log("CANCEL (${reason}) for ${threadName}:${e.path}${who(e)}${e.detail ? ' | ' + e.detail : ''} | connections: ${outcomes ? outcomes.join(', ') : 'none tracked'}${interrupted ? ' | thread interrupted' : ''}")
-    [cancelled: true, thread: threadName, path: e.path, detail: e.detail, connections: outcomes, interrupted: interrupted]
+    log("CANCEL (${reason}) for ${threadName}#${e.id}:${e.path}${who(e)}${e.detail ? ' | ' + e.detail : ''} | connections: ${outcomes ? outcomes.join(', ') : 'none tracked'}${interrupted ? ' | thread interrupted' : ''}")
+    [cancelled: true, thread: threadName, id: e.id, path: e.path, detail: e.detail, connections: outcomes, interrupted: interrupted]
 }
 
 //---------- begin function filteredStack
@@ -1415,17 +1602,22 @@ void reportStuckRequests() {
 void autoCancelAbandoned() {
     if (AUTOCANCEL_GRACE_MS <= 0) return
     long now = System.currentTimeMillis()
-    // collect first, cancel after - cancelRequest can block up to 5s per connection
+    // collect first, cancel after. Each cancel matches on the request id (thread names are reused by the pool), and
+    // runs on CANCEL_POOL: cancelRequest can block 10s+ per connection, which must not stall this watchdog thread
+    // (stuck reports, log trimming and idle shutdown all run on it).
     def abandoned = []
     INFLIGHT.each { Thread t, Map e ->
         long callerMs = ((e.timeout ?: 0) as long) * 1000L
         if (callerMs <= 0 || e.cancelled || e.autoCancelTried) return
         if (now - (e.started as long) < callerMs + AUTOCANCEL_GRACE_MS) return
         e.autoCancelTried = true
-        abandoned << [name: t.name, timeout: e.timeout]
+        abandoned << [name: t.name, id: (e.id ?: 0) as long, timeout: e.timeout]
     }
     abandoned.each { a ->
-        cancelRequest(a.name as String, "Auto-cancelled: caller gave up after ${a.timeout}s".toString())
+        CANCEL_POOL.submit({
+            try { cancelRequest(a.name as String, "Auto-cancelled: caller gave up after ${a.timeout}s".toString(), a.id as long) }
+            catch (Throwable x) { log("Auto-cancel error for ${a.name}#${a.id}: ${x}") }
+        } as Runnable)
     }
 }
 
@@ -1500,7 +1692,7 @@ log("Groovy ${GroovySystem.version} | Java ${System.getProperty('java.version')}
     "${System.getProperty('java.home')}")
 
 def cfg = loadModule('config')
-DATABASE = cfg.DATABASE as Map
+DATABASE = caseInsensitiveDbMap(cfg.DATABASE as Map)
 
 def jarAvailableCache = [:] as HashMap  // modName → Boolean
 def missingJarDrivers = [] as LinkedHashSet
@@ -1570,12 +1762,26 @@ def threadFactory = { Runnable r ->
 // When every thread is busy AND the queue is full, the request runs on a one-off overflow thread. It must NOT use
 // CallerRunsPolicy (as it used to): the "caller" is the HttpServer's single dispatcher thread, so one 30-minute query
 // run there stopped the server accepting ANY request - /ping and /status included - until it finished.
-def overflowCount = new java.util.concurrent.atomic.AtomicInteger(0)
+// Overflow threads are capped (OVERFLOW_MAX): past that, the request gets a short-lived "shed" thread whose only job is
+// to answer 503 (see route()) - otherwise a pile-up behind slow c-tree queries spawns threads until the JVM dies.
+def overflowCount  = new java.util.concurrent.atomic.AtomicInteger(0)
+def overflowActive = new java.util.concurrent.atomic.AtomicInteger(0)
+def lastShedLog    = new java.util.concurrent.atomic.AtomicLong(0)
 def overflowPolicy = { Runnable r, java.util.concurrent.ThreadPoolExecutor p ->
-    def t = new Thread(r, "wasql-overflow-${overflowCount.incrementAndGet()}")
+    Thread t
+    if (overflowActive.incrementAndGet() > OVERFLOW_MAX) {
+        overflowActive.decrementAndGet()
+        t = new Thread(r, "wasql-shed-${overflowCount.incrementAndGet()}")
+        long now = System.currentTimeMillis(), prev = lastShedLog.get()
+        if (now - prev >= 60000L && lastShedLog.compareAndSet(prev, now)) {
+            log("Thread pool AND overflow full (${p.maximumPoolSize} threads busy, ${p.queue.size()} queued, ${OVERFLOW_MAX} overflow) - answering new requests 503 (logged at most once a minute)")
+        }
+    } else {
+        t = new Thread({ try { r.run() } finally { overflowActive.decrementAndGet() } } as Runnable, "wasql-overflow-${overflowCount.incrementAndGet()}")
+        log("Thread pool full (${p.maximumPoolSize} threads busy, ${p.queue.size()} queued) - running a request on overflow thread ${t.name} (${overflowActive.get()}/${OVERFLOW_MAX})")
+    }
     t.contextClassLoader = scriptCL
     t.daemon = true
-    log("Thread pool full (${p.maximumPoolSize} threads busy, ${p.queue.size()} queued) - running a request on overflow thread ${t.name}")
     t.start()
 } as java.util.concurrent.RejectedExecutionHandler
 def pool = new java.util.concurrent.ThreadPoolExecutor(
@@ -1606,8 +1812,8 @@ route('/ping') { HttpExchange ex ->
             modules: modules.keySet().sort()
         ]))
     } catch (Exception e) {
-        log("/ping error: ${e.message}")
-        e.printStackTrace(System.err)
+        // through log() (holds LOG_LOCK), never a raw printStackTrace - an unlocked stderr write during a log trim is lost
+        log("/ping error: ${e}")
     }
 }
 
@@ -1625,6 +1831,7 @@ route('/status') { HttpExchange ex ->
             long age = now - (e.started as long)
             [
                 thread: t.name,
+                id    : (e.id ?: 0) as long,                    // pass to /cancel?thread=..&id=.. so a stale screen cannot cancel a newer request
                 user  : e.user ?: '',
                 host  : e.host ?: '',
                 path  : e.path,
@@ -1721,9 +1928,12 @@ route('/errors') { HttpExchange ex ->
 route('/cancel') { HttpExchange ex ->
     if (!checkAuth(ex)) return
     try {
-        def thread = (queryParams(ex).thread ?: '').trim()
-        if (!thread) throw new IllegalArgumentException("thread is required, e.g. /cancel?thread=wasql-handler-7")
-        respond(ex, 200, JSON.toJson(cancelRequest(thread)))
+        def qp = queryParams(ex)
+        def thread = (qp.thread ?: '').trim()
+        if (!thread) throw new IllegalArgumentException("thread is required, e.g. /cancel?thread=wasql-handler-7&id=42")
+        def idStr = (qp.id ?: '').trim()
+        long requestId = idStr.isLong() ? idStr.toLong() : 0L     // id from /status: never cancels a newer request on a reused thread
+        respond(ex, 200, JSON.toJson(cancelRequest(thread, 'Cancelled from Groovy Manager', requestId)))
     } catch (Exception e) {
         log("/cancel error: ${e.message}")
         try { respond(ex, errorCode(e), wrapErr(e.message)) } catch (Exception ignored) {}
@@ -1798,6 +2008,7 @@ route('/queryfile/') { HttpExchange ex ->
         if (!dbname)       throw new IllegalArgumentException("URL must be /queryfile/{dbname}")
         if (!req.query)    throw new IllegalArgumentException("Body must include 'query'")
         if (!req.filename) throw new IllegalArgumentException("Body must include 'filename'")
+        req.filename = checkQueryFilePath(req.filename as String)    // throws unless under an allowed folder
         trackDetail("${dbname}: ${req.query}")
         def drv   = resolveDriver(dbname)
         def extra = [filename: req.filename as String]
@@ -1811,8 +2022,8 @@ route('/queryfile/') { HttpExchange ex ->
         log("/queryfile error: ${e.message}${who()}")
         // a failed or cancelled query leaves a half-written CSV - remove it so it cannot be mistaken for a result.
         // Only a file this request wrote (modified since it started): a failure before the driver opened the file must
-        // not delete an older, good file the caller reuses under the same name.
-        if (req?.filename) {
+        // not delete an older, good file the caller reuses under the same name. Never a path that failed the folder check.
+        if (req?.filename && !(e instanceof SecurityException)) {
             try {
                 def partial = new File(req.filename as String)
                 if (partial.isFile() && partial.lastModified() >= requestStartedAt && partial.delete()) log("/queryfile removed partial file ${req.filename}")
@@ -1920,6 +2131,12 @@ route('/executeps/') { HttpExchange ex ->
 // "result" = return value of the script.
 route('/eval') { HttpExchange ex ->
     if (!checkAuth(ex)) return
+    // WASQL_GROOVY_EVAL=0 turns /eval off: it runs arbitrary code for anyone holding the token, so a box that only
+    // needs queries should not offer it. Answered after the auth check, so it reveals nothing to a caller without the token.
+    if (!EVAL_ENABLED) {
+        respond(ex, 403, wrapErr('/eval is disabled on this server (WASQL_GROOVY_EVAL=0)'))
+        return
+    }
     lastActivity.set(System.currentTimeMillis())
     try {
         def t0     = System.currentTimeMillis()
@@ -2006,7 +2223,7 @@ route('/reload') { HttpExchange ex ->
             respond(ex, 500, wrapErr("config.xml produced no <database> entries - not applied, the previous configuration was kept. Check config.xml and reload again."))
             return
         }
-        DATABASE = reloaded
+        DATABASE = caseInsensitiveDbMap(reloaded)
         // pooled connections carry the old credentials/URLs - retire the pools, they are rebuilt on demand from the new config
         closeAllPools('reload')
         log("Module cache cleared and config reloaded: ${cleared.join(', ') ?: '(none)'}")
@@ -2248,9 +2465,17 @@ route('/') { HttpExchange ex ->
 // pid file + shutdown hook were written early (see Initialise). Write the token
 // only now, once startup succeeded, so a caller never authenticates against a
 // half-initialised server.
-TOKEN_FILE.text = "${TOKEN}\n"
-// the token unlocks /eval (arbitrary Groovy) and every query - keep the file readable by its owner only
-// (a no-op on Windows, where the file inherits its folder's ACL)
+// The token unlocks /eval (arbitrary Groovy) and every query, so the file must be readable by its owner only from
+// the moment it exists. Files.createTempFile creates it rw------- on Linux/macOS; writing there and then renaming it
+// into place also means PHP never reads a half-written (empty) token. On Windows it inherits its folder's ACL.
+def tokenTmp = java.nio.file.Files.createTempFile(TOKEN_FILE.absoluteFile.parentFile.toPath(), '.groovy-token-', '.tmp')
+try {
+    tokenTmp.toFile().text = "${TOKEN}\n"
+    try { java.nio.file.Files.move(tokenTmp, TOKEN_FILE.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
+    catch (java.nio.file.AtomicMoveNotSupportedException ignored) { java.nio.file.Files.move(tokenTmp, TOKEN_FILE.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+} finally {
+    java.nio.file.Files.deleteIfExists(tokenTmp)
+}
 TOKEN_FILE.setReadable(false, false); TOKEN_FILE.setWritable(false, false)
 TOKEN_FILE.setReadable(true, true);   TOKEN_FILE.setWritable(true, true)
 server.start()

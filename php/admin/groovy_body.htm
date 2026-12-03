@@ -178,7 +178,7 @@ Environment="<?=encodeHtml($help['var']);?>=<?=encodeHtml($help['example']);?>"<
 		<td class="nowrap"><?=encodeHtml($row['age']);?> <?=$row['stuck'] ? '<span class="groovy-badge is-danger">STUCK</span>' : '';?></td>
 		<td class="nowrap"><span class="groovy-badge"><?=encodeHtml($row['state']);?></span></td>
 		<td><details class="groovy-stack"><summary>show</summary><pre><?=encodeHtml($row['stack']);?></pre></details></td>
-		<td class="nowrap"><a href="#cancel" class="wacss_button is-small is-danger is-light" title="Abort this request's database connection and interrupt it" data-nav="/php/admin.php" data-_menu="groovy" data-func="cancel" data-thread="<?=encodeHtml($row['thread']);?>" data-div="groovy_content" data-setprocessing="groovy_processing" data-confirm="Cancel this request on <?=encodeHtml($row['thread']);?>? Its database connection is aborted and the caller gets an error." onclick="return wacss.nav(this);"><span class="icon-cancel wacss_right5"></span> Cancel</a></td>
+		<td class="nowrap"><a href="#cancel" class="wacss_button is-small is-danger is-light" title="Abort this request's database connection and interrupt it" data-nav="/php/admin.php" data-_menu="groovy" data-func="cancel" data-thread="<?=encodeHtml($row['thread']);?>" data-id="<?=(int)$row['id'];?>" data-div="groovy_content" data-setprocessing="groovy_processing" data-confirm="Cancel this request on <?=encodeHtml($row['thread']);?>? Its database connection is aborted and the caller gets an error." onclick="return wacss.nav(this);"><span class="icon-cancel wacss_right5"></span> Cancel</a></td>
 	</tr>
 </view:inflight_row>
 
