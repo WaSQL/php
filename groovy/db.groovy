@@ -93,22 +93,22 @@ if (DATABASE == null || CONFIG == null) {
             if (DATABASE == null) DATABASE = configModule.DATABASE
             if (CONFIG == null) CONFIG = configModule.CONFIG
         } else {
-            println("[db.groovy] ERROR: Could not find config.groovy!")
-            println("[db.groovy] Searched in the following locations:")
+            dbWarn("[db.groovy] ERROR: Could not find config.groovy!")
+            dbWarn("[db.groovy] Searched in the following locations:")
             attemptedConfigPaths.eachWithIndex { path, idx ->
-                println("  ${idx + 1}. ${path}")
+                dbWarn("  ${idx + 1}. ${path}")
             }
-            println("[db.groovy] Current working directory: ${new File('.').absolutePath}")
-            println("[db.groovy] Hint: Set WASQL_CONFIG_PATH environment variable to the directory containing config.groovy")
+            dbWarn("[db.groovy] Current working directory: ${new File('.').absolutePath}")
+            dbWarn("[db.groovy] Hint: Set WASQL_CONFIG_PATH environment variable to the directory containing config.groovy")
             DATABASE = [:]
             CONFIG = [:]
         }
     } catch (Exception e) {
-        println("[db.groovy] ERROR loading config module: ${e.message}")
+        dbWarn("[db.groovy] ERROR loading config module: ${e.message}")
         e.printStackTrace()
-        println("[db.groovy] Searched in the following locations:")
+        dbWarn("[db.groovy] Searched in the following locations:")
         attemptedConfigPaths.eachWithIndex { path, idx ->
-            println("  ${idx + 1}. ${path}")
+            dbWarn("  ${idx + 1}. ${path}")
         }
         DATABASE = [:]
         CONFIG = [:]
@@ -123,8 +123,23 @@ try {
     // Define minimal error handling if common not available
     common = [
         debug: { Exception err -> "Error: ${err.message}" },
-        abort: { Exception err -> System.err.println("Error: ${err.message}"); System.exit(1) }
+        // inside the Groovy server, rethrow: System.exit would kill the daemon for every user (same rule as common.abort)
+        abort: { Exception err -> if (binding.hasVariable('wasqlTrackConnection')) throw err; System.err.println("Error: ${err.message}"); System.exit(1) }
     ]
+}
+
+//---------- begin function dbWarn
+/**
+* @describe reports a db.groovy problem on STDERR - never stdout, which is the script's real output from the CLI (a
+*	message there could corrupt results the caller parses). Inside the Groovy server it gets the server log's prefix
+* @param params msg string
+* @return void
+* @usage
+*	dbWarn("[db.groovy] ERROR: config.xml not found")
+*/
+def dbWarn(Object msg) {
+    if (binding.hasVariable('wasqlTrackConnection')) System.err.println("[wasql-groovy] ${new Date().format('HH:mm:ss')} db.groovy: ${msg}")
+    else System.err.println(msg)
 }
 
 //---------- begin function queryResults
@@ -148,7 +163,7 @@ def queryResults(String dbname, String query, Map params = [:]) {
 
     if (!DATABASE.containsKey(dbname)) {
         def available = DATABASE.keySet().size() > 0 ? DATABASE.keySet().join(', ') : 'none'
-        println("[queryResults] ERROR: Database '${dbname}' not found. Available: ${available}")
+        dbWarn("[queryResults] ERROR: Database '${dbname}' not found. Available: ${available}")
         return "Database '${dbname}' not found in config.xml. Available databases: ${available}"
     }
 
@@ -495,8 +510,10 @@ private def ensureDatabaseLoaded() {
     try {
         def configXml = null
 
-        // Try to find config.xml in parent directory
+        // Try to find config.xml: first the install this script belongs to (groovy/..), so a box hosting both
+        // /var/www/wasql and /var/www/wasql_stage never reads the other install's config
         def locations = [
+            new File(new File(getClass().protectionDomain.codeSource.location.path).parentFile.parentFile, 'config.xml'),
             new File('../config.xml'),
             new File('config.xml'),
             new File('/var/www/wasql_stage/config.xml'),
@@ -521,26 +538,20 @@ private def ensureDatabaseLoaded() {
                     // Try older package location for Groovy 1.x
                     xmlSlurperClass = Class.forName('groovy.util.XmlSlurper')
                 } catch (ClassNotFoundException e2) {
-                    println("")
-                    println("=" * 70)
-                    println("ERROR: Groovy XML support not available!")
-                    println("=" * 70)
-                    println("")
-                    println("The XmlSlurper class is required but not found.")
-                    println("Tried: groovy.xml.XmlSlurper (Groovy 2.x+)")
-                    println("       groovy.util.XmlSlurper (Groovy 1.x)")
-                    println("")
-                    println("To fix this on Ubuntu/Debian:")
-                    println("  sudo apt-get install groovy-all")
-                    println("")
-                    println("Or download groovy-all.jar from:")
-                    println("  https://repo1.maven.org/maven2/org/codehaus/groovy/groovy-all/")
-                    println("  And add to: /usr/share/groovy/lib/")
-                    println("")
-                    println("Current Groovy version: ${GroovySystem.version}")
-                    println("Groovy home: ${System.getenv('GROOVY_HOME') ?: 'not set'}")
-                    println("=" * 70)
-                    println("")
+                    dbWarn("=" * 70)
+                    dbWarn("ERROR: Groovy XML support not available!")
+                    dbWarn("=" * 70)
+                    dbWarn("The XmlSlurper class is required but not found.")
+                    dbWarn("Tried: groovy.xml.XmlSlurper (Groovy 2.x+)")
+                    dbWarn("       groovy.util.XmlSlurper (Groovy 1.x)")
+                    dbWarn("To fix this on Ubuntu/Debian:")
+                    dbWarn("  sudo apt-get install groovy-all")
+                    dbWarn("Or download groovy-all.jar from:")
+                    dbWarn("  https://repo1.maven.org/maven2/org/codehaus/groovy/groovy-all/")
+                    dbWarn("  And add to: /usr/share/groovy/lib/")
+                    dbWarn("Current Groovy version: ${GroovySystem.version}")
+                    dbWarn("Groovy home: ${System.getenv('GROOVY_HOME') ?: 'not set'}")
+                    dbWarn("=" * 70)
                     DATABASE = [:]
                     CONFIG = [:]
                     return
@@ -563,13 +574,13 @@ private def ensureDatabaseLoaded() {
                 }
             }
         } else {
-            println("[db.groovy] ERROR: config.xml not found. Tried locations:")
-            locations.each { println("  - ${it.absolutePath}") }
+            dbWarn("[db.groovy] ERROR: config.xml not found. Tried locations:")
+            locations.each { dbWarn("  - ${it.absolutePath}") }
             DATABASE = [:]
             CONFIG = [:]
         }
     } catch (Exception e) {
-        println("[db.groovy] ERROR loading config: ${e.message}")
+        dbWarn("[db.groovy] ERROR loading config: ${e.message}")
         e.printStackTrace()
         DATABASE = [:]
         CONFIG = [:]
@@ -608,7 +619,14 @@ private def loadModule(String moduleName) {
     long stamp = moduleFile.lastModified()
     def cached = MODULE_CACHE.get(moduleName)
     if (cached != null && cached.stamp == stamp) return cached.script
-    def script = new GroovyShell().parse(moduleFile)
+    // Hand the driver the Groovy server's hooks (wasqlTrackConnection / wasqlCancelled / wasqlOpenSql) when db itself was
+    // loaded by the server. With an empty binding, queries run through db (e.g. from /eval) were untracked, could
+    // not be cancelled and skipped pooling. A fresh Binding, so driver and db variables never collide; the CLI has none.
+    def driverBinding = new Binding()
+    ['wasqlTrackConnection', 'wasqlCancelled', 'wasqlOpenSql'].each { v ->
+        if (binding.hasVariable(v)) driverBinding.setVariable(v, binding.getVariable(v))
+    }
+    def script = new GroovyShell(driverBinding).parse(moduleFile)
     MODULE_CACHE.put(moduleName, [stamp: stamp, script: script])
     return script
 }

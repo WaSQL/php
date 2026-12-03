@@ -1092,7 +1092,8 @@ function dbQueryResults($db,$query,$params=array()){
 * @usage
 *	$recs=dbGroovyQueryResults('mydb','SELECT * FROM users WHERE active=1');
 *	$map=dbGroovyQueryResults('mydb','SELECT id,name FROM products',['-index'=>'id']);
-*	$file=dbGroovyQueryResults('mydb','SELECT * FROM big_table',['-filename'=>'/tmp/out.csv']);
+*	$file=dbGroovyQueryResults('mydb','SELECT * FROM big_table',['-filename'=>getWasqlTempPath().'/out.csv']);
+*	(-filename must be under php/temp or php/temp2, or a folder in config.xml's <groovy_file_dirs>, and must not be a script type such as .php)
 */
 function dbGroovyQueryResults($db,$query,$params=array()){
 	//dbLastError() is documented as the way to tell "query failed" from "zero rows", so every failure here has to land
@@ -1611,11 +1612,27 @@ function dbGroovyServerAlive(){
 		return false;
 	}
 	//Linux/macOS
-	if(is_dir("/proc/{$pid}")){return true;}
+	if(is_dir("/proc/{$pid}")){return dbGroovyPidIsServer($pid);}
 	if(function_exists('posix_kill')){return @posix_kill($pid,0);}
 	$out=array();$ret=1;
 	@exec('ps -p '.$pid.' 2>/dev/null',$out,$ret);
 	return $ret===0 && count($out)>1;
+}
+/**
+* Linux: true unless /proc says pid $pid is some OTHER program. A JVM killed by the OOM killer never deletes its
+* pid file, and the pid can later be reused by an httpd/php-fpm worker running as the same user - treating that as
+* "the Groovy server" makes the Groovy Manager show it as hung and Force Kill would SIGKILL a web worker.
+* Returns true when the command line cannot be read (other OSes, restricted /proc), i.e. the old behaviour.
+* @exclude  - this function is for internal use only and thus excluded from the manual
+*/
+function dbGroovyPidIsServer($pid){
+	$pid=(int)$pid;
+	if($pid<=0){return false;}
+	$f="/proc/{$pid}/cmdline";
+	if(PHP_OS_FAMILY==='Windows' || !is_readable($f)){return true;}
+	$cmd=@file_get_contents($f);
+	if($cmd===false || !strlen($cmd)){return true;}
+	return strpos($cmd,'server.groovy')!==false;
 }
 /**
 * Returns true if a TCP connection to the host/port in $baseUrl succeeds — i.e.
@@ -1693,18 +1710,46 @@ function dbGroovyEnsureServer($groovyDir,$tokenFile,$baseUrl){
 	//fast path — server already up
 	if(dbGroovyPing($baseUrl,$tokenFile)){return null;}
 
+	$startTimeout=isset($CONFIG['groovy_start_timeout'])?(int)$CONFIG['groovy_start_timeout']:60;
+	if($startTimeout<5){$startTimeout=5;}
+	//A launch that failed in the last 60s is not retried: return its error at once. Otherwise, with a JVM that dies
+	//on startup, every request in turn would take the lock and wait out a full start timeout while the rest queue
+	//behind it - using up every Apache worker and taking the whole site down, not just the Groovy pages.
+	$failFile=getWaSQLPath('php/temp').DIRECTORY_SEPARATOR.'wasql-groovy-server-launch.failed';
+	$failCached=function() use($failFile){
+		if(!is_file($failFile)){return null;}
+		$age=time()-(int)@filemtime($failFile);
+		if($age<0 || $age>=60){return null;}
+		return trim((string)@file_get_contents($failFile))."\n(cached: the last start attempt failed {$age}s ago; the next attempt is allowed ".(60-$age)."s from now)";
+	};
+	$cached=$failCached();
+	if($cached!==null){return $cached;}
+
 	$lockFile=getWaSQLPath('php/temp').DIRECTORY_SEPARATOR.'wasql-groovy-server-launch.lock';
 	$fh=@fopen($lockFile,'c');
 	if($fh===false){return "dbGroovyQueryResults error: cannot create lock file {$lockFile}";}
-	if(!flock($fh,LOCK_EX)){
+	//bounded wait for the launch lock - another request is starting the server; never block a web worker forever
+	$lockDeadline=microtime(true)+$startTimeout+15;
+	$locked=false;
+	while(!($locked=flock($fh,LOCK_EX|LOCK_NB)) && microtime(true)<$lockDeadline){usleep(250000);}
+	if(!$locked){
 		fclose($fh);
-		return 'dbGroovyQueryResults error: cannot acquire Groovy server launch lock';
+		return 'dbGroovyQueryResults error: timed out waiting for another request that is starting the Groovy server';
 	}
 	$pidFile=getWaSQLPath('php/temp').DIRECTORY_SEPARATOR.'wasql-groovy-server.pid';
 	$result=null;
+	$launched=false;
 	try{
-		//re-check after acquiring lock — another process may have started it while we waited
+		//re-check after acquiring lock — another process may have started it, or failed to, while we waited
+		$cached=$failCached();
+		if($cached!==null){return $cached;}
 		if(!dbGroovyPing($baseUrl,$tokenFile)){
+			//OUR server, alive, holding the port, but /ping (2s, same thread pool as the queries) did not answer:
+			//it is busy, not stale. Let the request through - it queues on the server, or gets a 503 "Busy" if
+			//the server is saturated - instead of failing every query with "stale server" under load.
+			if(dbGroovyPortInUse($baseUrl) && is_file($tokenFile) && dbGroovyServerAlive()){
+				return null;
+			}
 			//The port is occupied but /ping did not answer ok with our token. Launching now
 			//would just bomb with "Address already in use", so surface an actionable error
 			//instead of looping. Most common cause: a manually-started `groovy server.groovy`
@@ -1730,13 +1775,12 @@ function dbGroovyEnsureServer($groovyDir,$tokenFile,$baseUrl){
 				       ."in config.xml. Log: {$logFile}";
 				return $result;
 			}
+			$launched=true;
 			$result=dbGroovyLaunchServer($groovyDir);
 			if($result===null){
 				//wait for the JVM to finish initialising. A cold start has to boot the
 				//JVM and compile every db module, which on a first Linux run can take
 				//well over 30 s — make the wait configurable via groovy_start_timeout.
-				$startTimeout=isset($CONFIG['groovy_start_timeout'])?(int)$CONFIG['groovy_start_timeout']:60;
-				if($startTimeout<5){$startTimeout=5;}
 				$ready=false;
 				$died=false;
 				$sawAlive=false;
@@ -1774,6 +1818,11 @@ function dbGroovyEnsureServer($groovyDir,$tokenFile,$baseUrl){
 		}
 	}
 	finally{
+		//remember a failed launch for 60s (see $failCached above); a good one clears the stamp
+		if($launched){
+			if($result===null){@unlink($failFile);}
+			else{@file_put_contents($failFile,$result);}
+		}
 		flock($fh,LOCK_UN);
 		fclose($fh);
 	}
@@ -1847,6 +1896,12 @@ function dbGroovyLaunchServer($groovyDir){
 	$logMaxMb=isset($CONFIG['groovy_log_max_mb'])&&strlen(trim($CONFIG['groovy_log_max_mb']))?(int)$CONFIG['groovy_log_max_mb']:10;
 	if($logMaxMb<0){$logMaxMb=0;}
 	dbGroovyTrimLog($logFile,$logMaxMb*1024*1024);
+	//optional hardening, passed through as env vars (php-fpm clears the environment, so config.xml is the dependable place):
+	//  <groovy_eval>0</groovy_eval>              turns the server's /eval (arbitrary Groovy) off - WaSQL's PHP never calls it
+	//  <groovy_file_dirs>/a:/b</groovy_file_dirs> extra folders /queryfile may write to, besides php/temp and php/temp2
+	$extraEnv=array();
+	if(isset($CONFIG['groovy_eval']) && strlen(trim($CONFIG['groovy_eval']))){$extraEnv['WASQL_GROOVY_EVAL']=trim($CONFIG['groovy_eval']);}
+	if(isset($CONFIG['groovy_file_dirs']) && strlen(trim($CONFIG['groovy_file_dirs']))){$extraEnv['WASQL_GROOVY_FILE_DIRS']=trim($CONFIG['groovy_file_dirs']);}
 	@file_put_contents($logFile,PHP_EOL.'--- '.date('Y-m-d H:i:s').' starting Groovy server ---'.PHP_EOL,FILE_APPEND);
 
 	if(PHP_OS_FAMILY==='Windows'){
@@ -1861,7 +1916,7 @@ function dbGroovyLaunchServer($groovyDir){
 			'WASQL_GROOVY_TOKEN_FILE' =>$tokenFile,
 			'WASQL_GROOVY_LOG_FILE'   =>$logFile,
 			'WASQL_GROOVY_LOG_MAX_MB' =>(string)$logMaxMb,
-		]);
+		],$extraEnv);
 		$ph=@proc_open(
 			$q($exe).$cpArg.' '.$q($script),
 			$desc,$pipes,$groovyDir,$env,
@@ -1883,6 +1938,7 @@ function dbGroovyLaunchServer($groovyDir){
 		          .' WASQL_GROOVY_TOKEN_FILE='.escapeshellarg($tokenFile)
 		          .' WASQL_GROOVY_LOG_FILE='.escapeshellarg($logFile)
 		          .' WASQL_GROOVY_LOG_MAX_MB='.escapeshellarg((string)$logMaxMb).' ';
+		foreach($extraEnv as $k=>$v){$envPrefix.=$k.'='.escapeshellarg($v).' ';}
 		//The shell, nohup and the JVM inherit EVERY file descriptor this web request has open (PHP opens plain files
 		//without close-on-exec), so a lock/temp file or socket a page held while a groovy query started the server stayed
 		//open in the JVM for its whole life - e.g. a per-user flock that then blocked that user forever. Close everything

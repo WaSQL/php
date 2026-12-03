@@ -1,0 +1,29 @@
+# php/temp is WaSQL's scratch AND public download folder (export CSVs, SQL Prompt downloads, wasql_temp_path
+# uploads, QR codes...), so it cannot be closed entirely. Instead: nothing here may ever run, and runtime
+# secrets / internal state are never served. Data downloads (.csv, .xlsx, .png, .pdf, .zip, ...) keep working.
+
+# nothing in here may ever execute - this also covers the {host}_php_*.php files evalPHP writes (page code)
+<FilesMatch "\.(php\d?|phtml|phar|pht|shtml|cgi|pl|py|sh|jsp|asp|aspx)$">
+	Require all denied
+</FilesMatch>
+
+# runtime secrets and internal state: the Groovy server token/pid/locks, logs, saved SQL, cached query data
+<FilesMatch "\.(token|pid|lock|failed|log|sql|gsv|json)$">
+	Require all denied
+</FilesMatch>
+
+# dot files (.htaccess itself, temp files such as .groovy-token-*.tmp)
+<FilesMatch "^\.">
+	Require all denied
+</FilesMatch>
+
+# no directory listing (it would reveal every file name), no CGI
+Options -Indexes -ExecCGI
+
+# mod_php only (php-fpm boxes are covered by the deny above); guarded so it cannot 500 where mod_php is absent
+<IfModule mod_php.c>
+	php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+	php_flag engine off
+</IfModule>
