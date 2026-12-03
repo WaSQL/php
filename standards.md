@@ -51,8 +51,10 @@ Outgoing email and SMS are **inserted into a queue table and delivered by a cron
   ```
 - Build the `cron_*` *pages* only — never create the `_cron` rows (the developer schedules them). Cron pages log with `commonCronLog($msg)`, not echo/print; test them by hitting the URL (dev crons never fire on their own).
 
-## SEO / AIO
-**When building a new site, ask the developer whether to build the SEO/AIO pages.** If yes: `robots.txt`, `llms.txt` (and `llms-full.txt` when useful), a dynamic `sitemap.xml`, per-page `<title>`/meta description/canonical/Open Graph/Twitter tags plus relevant JSON-LD, set from the template `functions`; IndexNow when the site has a key. Pages are real `_pages` records whose `permalink` matches the served filename (a mismatch 404s). Private pages (`/manage`, `/portal`, login) get `noindex`.
+## SEO / AEO / GEO
+SEO = Search Engine Optimization (rank in search results); AEO = Answer Engine Optimization (be picked as the direct answer); GEO = Generative Engine Optimization (be cited in AI-written answers). Use these three terms, not "AIO". Grade a site with the backend Website Checker (`?_menu=website_grader`) or the wamcp `website_grade` tool.
+
+**When building a new site, ask the developer whether to build the SEO/AEO/GEO pages.** If yes: `robots.txt`, `llms.txt` (and `llms-full.txt` when useful), a dynamic `sitemap.xml`, per-page `<title>`/meta description/canonical/Open Graph/Twitter tags plus relevant JSON-LD, set from the template `functions`; IndexNow when the site has a key. Pages are real `_pages` records whose `permalink` matches the served filename (a mismatch 404s). Private pages (`/manage`, `/portal`, login) get `noindex`.
 
 ## Process
 - Dev + live: build/fix on dev; code changes reach live by the developer's promotion process, not raw SQL.

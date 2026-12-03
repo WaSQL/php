@@ -313,7 +313,7 @@ function wamcpGetToolsList() {
         ),
         array(
             'name'        => 'website_grade',
-            'description' => 'Crawl a live website and run the SEO / AI-Optimization (AIO) grader (same engine as the Website Checker admin page), returning its "Fix with AI" prompt: overall grade plus every failed check (SEO, Open Graph/Twitter, AIO, Misc) with the affected page, example element, and suggested fix. Grades any public URL — not tied to a WaSQL database, so db_id is not used.',
+            'description' => 'Crawl a live website and run the SEO / AEO / GEO grader (same engine as the Website Checker admin page), returning its "Fix with AI" prompt: overall grade plus every failed check (SEO, Open Graph/Twitter, AEO/GEO, Misc) with the affected page, example element, and suggested fix. Grades any public URL — not tied to a WaSQL database, so db_id is not used.',
             'inputSchema' => array(
                 'type'       => 'object',
                 'properties' => array(
@@ -1056,7 +1056,8 @@ function wamcpToolWebsiteGrade($url, $maxpages = 20) {
     }
     $baseurl = $crawl['baseurl'];
     $pages   = $crawl['pages'];
-    $checks  = websiteGraderRunChecks($baseurl, $pages, $crawl['robots']);
+    $excluded = array();
+    $checks  = websiteGraderRunChecks($baseurl, $pages, $crawl['robots'], $excluded, $crawl['broken']);
     $grade   = websiteGraderGrade($checks);
     $social  = count($pages) ? websiteGraderSocialData($pages[0], $baseurl) : array();
 

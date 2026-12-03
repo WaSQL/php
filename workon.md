@@ -37,7 +37,7 @@ On any "work on {alias} [page]" phrase, after running the startup command, check
 
 ## Site coding standards
 
-Coding standards for building/changing sites (CSS, MVC controllers, function naming, email/SMS queues, SEO/AIO) live in **`standards.md`** — read it before writing site code.
+Coding standards for building/changing sites (CSS, MVC controllers, function naming, email/SMS queues, SEO/AEO/GEO) live in **`standards.md`** — read it before writing site code.
 
 ## Gotchas
 

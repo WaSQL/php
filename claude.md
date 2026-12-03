@@ -49,7 +49,7 @@ Once startup finishes: **"work on {alias} {page}"** hands off to **`postedit.md`
 13. **PostEdit screenshots:** after edit→auto-sync→refresh, **nudge the window 1px before screenshotting** so the layout settles (baked into the `shot.js` helper in `postedit.md` — use it).
 14. **An inline `<script>` inside AJAX/centerpop-loaded content never runs.** `wacss.nav`/`wacss.ajaxGet`/`wacss.ajaxPost` and the centerpop opener all insert the response via `innerHTML`, which browsers never execute embedded `<script>` tags from — only `data-onload="…"` (a separate, real mechanism) runs. Any per-request PHP data a fragment's own JS needs (a "current value" object, a preset to load, etc.) must travel through the DOM itself — a hidden `<input value="…">`/`data-*` attribute the JS reads on init — never a `<script>var x=…;</script>` block in that fragment's HTML. Symptom: the static parts of a fragment render fine, but anything gated on JS reading that inline-script global silently no-ops (looks like "the JS never ran" with no console error).
 
-**Building or changing any site: follow `standards.md`** (WaCSS+Bulma from the main template, thin switch-on-`$PASSTHRU` controllers that never echo, page-name-prefixed camelCase functions with PHPDocs, no table prefixes, email/SMS only via the `emails`/`texts` queues + `cron_sendmail`/`cron_sendtexts`, ask about SEO/AIO pages).
+**Building or changing any site: follow `standards.md`** (WaCSS+Bulma from the main template, thin switch-on-`$PASSTHRU` controllers that never echo, page-name-prefixed camelCase functions with PHPDocs, no table prefixes, email/SMS only via the `emails`/`texts` queues + `cron_sendmail`/`cron_sendtexts`, ask about SEO/AEO/GEO pages).
 
 ## Page-field roles — think MVC (thin controller)
 - **`controller` = Controller.** Keep it THIN: route on `$PASSTHRU`, check auth, pick the view with `setView()`, call functions to fetch/build data. Reads like a table of contents.
@@ -120,7 +120,7 @@ if(!isAdmin()){ setView('no_access',1); return; }    // logged in but not admin
 
 ## Where to find more
 - **`wasql_reference.md`** — deep per-feature detail: data-access options & grids, named DB connections, views/templates internals, form building & `addEditDBForm` global-save, section-refresh, CRUD-tab recipe, **Chart.js extra**, **server/system health**, `_triggers`/`_prompts`/`cron_*`, PHPDoc convention, copy-paste scenarios. Open the section matching your task.
-- **`standards.md`** — the site coding standards (CSS load order, controller shape, function naming, email/SMS queues, SEO/AIO). Read before writing site code.
+- **`standards.md`** — the site coding standards (CSS load order, controller shape, function naming, email/SMS queues, SEO/AEO/GEO). Read before writing site code.
 - **`workon.md`** — full mechanics of the `workon.php` one-command session-startup script: what each step does, gotchas, the permission-wildcard check, `--browse`/`--reshoot`/`--no-chrome`, and the manual fallback if the script fails.
 - **`wconfig.md`** — the `wconfig.py` config.xml manager: commands (`list`/`show --resolved`/`search`/`checkhosts`/`checkdbs`/`set`/`unset`/`add`/`rm`), `--format csv`, `--fields`, secret masking, backups, exit codes, gotchas.
 - **`postedit.md`** — working on a live PostEdit-mirrored site: "work on {alias} {page}" startup, resolve the alias from `postedit.xml`, resolve its wamcp `db_id`, launch the debug browser, edit→auto-sync→refresh→**nudge 1px**→screenshot.
