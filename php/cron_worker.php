@@ -422,9 +422,36 @@ function cronChildSupported(){
 	foreach(array('proc_open','proc_get_status','proc_close','proc_terminate') as $fn){
 		if(in_array($fn,$disabled)){return false;}
 	}
-	if(!defined('PHP_BINARY') || !strlen(PHP_BINARY) || !is_file(PHP_BINARY)){return false;}
+	if(!defined('PHP_BINARY') || !strlen(PHP_BINARY)){return false;}
 	if(!defined('STDOUT') || !defined('STDERR')){return false;}
-	return true;
+	//open_basedir (Plesk and other shared hosts) stops is_file from seeing the php binary but does not stop
+	//proc_open from running it, so when we cannot look at the file, launch it once and see if it works
+	if(!strlen((string)ini_get('open_basedir'))){return is_file(PHP_BINARY);}
+	$cmd=array_merge(cronChildPHPCommand(),array('-r','exit(7);'));
+	$pipes=array();
+	$proc=@proc_open($cmd,array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$pipes);
+	if(!is_resource($proc)){return false;}
+	fclose($pipes[0]);
+	stream_get_contents($pipes[1]);
+	stream_get_contents($pipes[2]);
+	fclose($pipes[1]);
+	fclose($pipes[2]);
+	return proc_close($proc)===7;
+}
+/**
+* @exclude  - this function is for internal use only- excluded from docs
+* returns the php command (as an array) used to launch a child. -d and -c settings given to this process are not
+* inherited by a child, so when open_basedir is in effect pass along the same ini file and restriction
+*/
+function cronChildPHPCommand(){
+	$cmd=array(PHP_BINARY);
+	$basedir=(string)ini_get('open_basedir');
+	if(strlen($basedir)){
+		$ini=php_ini_loaded_file();
+		if($ini !== false){array_push($cmd,'-c',$ini);}
+		array_push($cmd,'-d',"open_basedir={$basedir}");
+	}
+	return $cmd;
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
@@ -434,7 +461,7 @@ function cronChildSupported(){
 function cronRunChild($cron_id,$host,$ppid){
 	global $cronChildren;
 	global $progpath;
-	$cmd=array(PHP_BINARY,__FILE__,"--child={$cron_id}","--host={$host}","--ppid={$ppid}");
+	$cmd=array_merge(cronChildPHPCommand(),array(__FILE__,"--child={$cron_id}","--host={$host}","--ppid={$ppid}"));
 	$spec=array(0=>array('pipe','r'),1=>STDOUT,2=>STDERR);
 	$pipes=array();
 	$proc=@proc_open($cmd,$spec,$pipes,$progpath);
