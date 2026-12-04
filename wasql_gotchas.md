@@ -65,6 +65,12 @@ Core-level traps hit while building and running the dexPDQ prod site (bd-dis-pdq
 | 30 | **Starting postedit.php overwrites every mirrored file from the DB.** | Back up a mirror that holds unsynced work before restarting the watcher. | — |
 | 31 | **css/js edits don't show until the `w_min` bundle is rebuilt.** | **Fixed 2026-11-09:** bundle URLs now carry `?v=<token>`, and any `_pages`/`_templates` save (PostEdit included) or `?_menu=clearmin` changes the token, so browsers fetch the new bundle. Sites on an older core still need `clearmin` plus a cache-disabled reload. | #77 (complete) |
 
+## Files on disk
+| # | Gotcha | What to do | Tracker |
+|---|---|---|---|
+| 36 | **`php/temp` is served by the web server** (`Alias /php/` publishes it, and `sample.htaccess` passes existing files straight through). It doubles as the public download folder: export CSVs, SQL Prompt downloads, `wasql_temp_path` uploads. Since 2026-12-02, `php/temp/.htaccess` denies script types (`.php` etc.), `.token/.pid/.lock/.failed/.log/.sql/.gsv/.json`, dot files and directory listing; other data types still download. | Don't keep anything private in `php/temp` under an allowed extension: an export CSV is public to anyone with its URL. Write private files elsewhere, or use a denied extension. Boxes with a `php/temp2` (dexpdq) have no such `.htaccess` there; add one by hand. | — |
+| 37 | **Groovy `/queryfile` (PHP `-filename`) only writes under `php/temp` or `php/temp2`** since 2026-12-02, and refuses script extensions. Other folders answer HTTP 403. | Write under `getWasqlTempPath()`, or list the folder in `config.xml` `<groovy_file_dirs>` (`:`-separated) and restart Groovy. | — |
+
 ## Not WaSQL core, but they bite on WaSQL + PDQ
 - **PDQ `message` is large TOASTed jsonb:** every `message->>'x'` unpacks the whole document again (4 keys × 200k rows ≈ 4.5s). Read each message once with `CROSS JOIN LATERAL jsonb_to_record(message) AS x(...)`, or use an `OFFSET 0` subquery fence. One pass cut the Live dashboard refresh from ~20s to an estimated ~5s.
 - **Postgres estimates a `jsonb_to_record`-derived set at 1 row,** so a join against it becomes a nested loop that never finishes. Stack the sets with `UNION ALL` and `GROUP BY` instead of joining.

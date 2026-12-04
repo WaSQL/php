@@ -258,6 +258,7 @@ function groovyAdminInflightRows($inflight){
 	foreach($inflight as $req){
 		$rows[]=array(
 			'thread'=>$req['thread'],
+			'id'    =>isset($req['id']) ? (int)$req['id'] : 0,
 			'user'  =>isset($req['user']) ? $req['user'] : '',
 			'host'  =>isset($req['host']) ? $req['host'] : '',
 			'path'  =>$req['path'],
@@ -399,6 +400,8 @@ function groovyAdminDuration($ms){
 */
 function groovyAdminStart(){
 	$cfg=groovyAdminConfig();
+	//an explicit Start always really tries - drop the 60s "last launch failed" cache that throttles page requests
+	@unlink(getWaSQLPath('php/temp').DIRECTORY_SEPARATOR.'wasql-groovy-server-launch.failed');
 	$err=dbGroovyEnsureServer($cfg['groovy_dir'],$cfg['token_file'],$cfg['base_url']);
 	return $err===null ? '' : $err;
 }
@@ -429,6 +432,12 @@ function groovyAdminKill(){
 	$cfg=groovyAdminConfig();
 	$pid=groovyAdminPid();
 	if($pid <= 0){return 'There is no pid file, so there is no WaSQL-started process to kill.';}
+	//a stale pid file (JVM OOM-killed, pid since reused by a web worker) must never get that process killed
+	if(!dbGroovyPidIsServer($pid)){
+		@unlink($cfg['pid_file']);
+		@unlink($cfg['token_file']);
+		return "pid {$pid} from the pid file is no longer the Groovy server (the pid was reused by another program), so it was NOT killed. Removed the stale pid/token files.";
+	}
 	if(PHP_OS_FAMILY==='Windows'){
 		$out=array();
 		@exec('taskkill /F /T /PID '.$pid.' 2>&1',$out);
@@ -451,15 +460,18 @@ function groovyAdminKill(){
 /**
 * @describe cancels one in-flight request (/cancel), then checks whether it actually ended
 * @param $thread string - handler thread name from the in-flight table, e.g. wasql-handler-7
+* @param $id integer - the request id from the same row. Thread names are reused, so with the id a cancel clicked on a
+*	stale screen can never hit a newer request on that thread (0 = whatever that thread is running, the old behaviour)
 * @return array - class (is-success / is-warning / is-danger) and message for the status panel
-* @usage $res=groovyAdminCancel('wasql-handler-7');
+* @usage $res=groovyAdminCancel('wasql-handler-7',42);
 */
-function groovyAdminCancel($thread){
+function groovyAdminCancel($thread,$id=0){
 	if(!preg_match('/^[A-Za-z0-9_\-]+$/',$thread)){
 		return array('class'=>'is-danger','message'=>'Invalid thread name.');
 	}
-	//aborting each connection can take up to 5s server-side, so allow more than the default 3s
-	$r=groovyAdminCall('/cancel?thread='.rawurlencode($thread),20);
+	$id=isNum($id) ? (int)$id : 0;
+	//aborting each connection can take 5s server-side, plus 5s more to force-close a driver socket
+	$r=groovyAdminCall('/cancel?thread='.rawurlencode($thread).($id > 0 ? '&id='.$id : ''),30);
 	if(!$r['ok']){return array('class'=>'is-danger','message'=>"Cancel failed: {$r['error']}");}
 	$d=$r['data'];
 	if(empty($d['cancelled'])){
@@ -473,7 +485,8 @@ function groovyAdminCancel($thread){
 	$s=groovyAdminCall('/status');
 	if($s['ok'] && isset($s['data']['inflight'])){
 		foreach($s['data']['inflight'] as $req){
-			if($req['thread']==$thread && $req['path']==$d['path'] && $req['detail']==$d['detail']){
+			$same=isset($req['id'],$d['id']) ? ((int)$req['id']==(int)$d['id']) : ($req['path']==$d['path'] && $req['detail']==$d['detail']);
+			if($req['thread']==$thread && $same){
 				return array('class'=>'is-warning','message'=>"Cancel sent to {$thread} (connections: {$conns}), but the request is still running. "
 					."The driver did not give up when its connection was aborted. If it stays stuck, Restart or Force Kill the server.");
 			}
