@@ -1033,7 +1033,13 @@ function sqliteAttachDatabases($dbh,$attach,$readonly=false){
 		}
 		else{
 			$target=$path;
-			debugValue("sqliteAttachDatabases: sqlite has no URI support, so {$alias} is attached read-write - add readonly=\"1\" to the database tag");
+			//only worth saying when the web user really could write the file (a file it cannot write is read-only anyway),
+			//and only once per request - every db* call reconnects, so this would otherwise repeat on every query
+			static $sqliteAttachWarned=array();
+			if(is_writable($path) && !isset($sqliteAttachWarned[$path])){
+				$sqliteAttachWarned[$path]=1;
+				debugValue("sqliteAttachDatabases: sqlite has no URI support and {$path} is writable, so {$alias} is attached read-write - add readonly=\"1\" to the database tag if nothing writes to it");
+			}
 		}
 		try{
 			$ok=@$dbh->exec("ATTACH DATABASE '".SQLite3::escapeString($target)."' AS {$alias}");
