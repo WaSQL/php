@@ -75,7 +75,8 @@ ALLCONFIG = [:]
 try {
     def xmlFile = new File(configFile)
     if (xmlFile.exists()) {
-        System.err.println("Found config.xml at: ${xmlFile.absolutePath}")
+        // CLI only: inside the Groovy server this went to its log, without the timestamp prefix, on every start and /reload
+        if (!binding.hasVariable('wasqlTrackConnection')) System.err.println("Found config.xml at: ${xmlFile.absolutePath}")
         def xmlText = xmlFile.text
         def xml = newXmlSlurper().parseText(xmlText)
 

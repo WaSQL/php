@@ -45,6 +45,16 @@ if(!file_exists($temp_path)){
 if(!file_exists($temp_path)){
 	echo "Error: unable to create {$temp_path} directory.  You will need to create this folder.";exit;
 }
+//php/temp is served by the web server (Alias /php/), so it gets a .htaccess that blocks scripts and secrets.
+//It is written HERE, from the tracked template php/temp.htaccess, never tracked in git: php/temp is a symlink on
+//many boxes (e.g. -> /tempdata/wasql), and a git pull that writes a tracked file into it replaces the symlink with
+//a root-owned folder - which broke every page on bd-dis-wasqld01 (fopen failed in commonIncludeFunctionCode).
+//A filesize check keeps it cheap and picks up template changes.
+$temp_htaccess_src="{$progpath}/temp.htaccess";
+$temp_htaccess_dst="{$temp_path}/.htaccess";
+if(is_file($temp_htaccess_src) && (!is_file($temp_htaccess_dst) || filesize($temp_htaccess_dst)!==filesize($temp_htaccess_src))){
+	@copy($temp_htaccess_src,$temp_htaccess_dst);
+}
 //Rewrite and redirect SimpleSAMLphp requests here as an alternative to using a rewrite rule in the .htaccess file
 $simplesaml_alias='simplesaml/';
 $simplesaml_webroot='/php/extras/simplesamlphp/www/';

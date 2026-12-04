@@ -258,10 +258,10 @@ def queryResults(String query, Map params = [:]) {
 	}
 
 	def sql = null
-	def skipErrors = params.getOrDefault('skiperrors', false)
-	def fetchSize = params.getOrDefault('fetchsize', 1000)
-	def batchSize = params.getOrDefault('batchsize', 100)
-	def noTrim = params.getOrDefault('notrim', false)
+	def skipErrors = (params.getOrDefault('skiperrors', false)?.toString()?.trim()?.toLowerCase() in ['1', 'true', 'yes', 'on'])
+	def fetchSize = ((params.getOrDefault('fetchsize', 1000) ?: 1000).toString().trim() as int)
+	def batchSize = ((params.getOrDefault('batchsize', 100) ?: 100).toString().trim() as int)
+	def noTrim = (params.getOrDefault('notrim', false)?.toString()?.trim()?.toLowerCase() in ['1', 'true', 'yes', 'on'])
 	// Statement timeout. Was hardcoded at 600, which silently capped every caller at
 	// 10 minutes with no way to ask for longer. Callers pass querytimeout to override;
 	// note db.groovy copies the connection's config.xml attributes over params AFTER
@@ -301,7 +301,7 @@ def queryResults(String query, Map params = [:]) {
 				def errorCount = 0
 				def successCount = 0
 				def consecutiveErrors = 0
-				def maxConsecutiveErrors = params.getOrDefault('maxerrors', 100) // Allow override, default 100
+				def maxConsecutiveErrors = ((params.getOrDefault('maxerrors', 100) ?: 100).toString().trim() as int) // Allow override, default 100
 
 				try {
 					def rsmd = rs.getMetaData()
@@ -424,7 +424,7 @@ def queryResults(String query, Map params = [:]) {
 			def recs = params.rowsink != null ? params.rowsink : []
 			def errorCount = 0
 			def consecutiveErrors = 0
-			def maxConsecutiveErrors = params.getOrDefault('maxerrors', 100) // Allow override, default 100
+			def maxConsecutiveErrors = ((params.getOrDefault('maxerrors', 100) ?: 100).toString().trim() as int) // Allow override, default 100
 
 			if (skipErrors) {
 				// Use manual ResultSet iteration for better error handling

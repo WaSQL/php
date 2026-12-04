@@ -32,7 +32,7 @@ switch($func){
 		return;
 	break;
 	case 'cancel':
-		$result=groovyAdminCancel(isset($_REQUEST['thread']) ? $_REQUEST['thread'] : '');
+		$result=groovyAdminCancel(isset($_REQUEST['thread']) ? $_REQUEST['thread'] : '',isset($_REQUEST['id']) ? $_REQUEST['id'] : 0);
 		$status=groovyAdminStatus();
 		$status['message']=$result['message'];
 		$status['message_class']=$result['class'];

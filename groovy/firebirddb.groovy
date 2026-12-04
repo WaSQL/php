@@ -125,10 +125,10 @@ def executePS(String query, List args, Map params = [:]) {
 */
 def queryResults(String query, Map params = [:]) {
 	def sql = null
-	def skipErrors = params.getOrDefault('skiperrors', false)
-	int fetchRows = (params.getOrDefault('fetchsize', 1000) as int)
-	def batchSize = (params.getOrDefault('batchsize', 100) as int)
-	def noTrim = params.getOrDefault('notrim', false)
+	def skipErrors = (params.getOrDefault('skiperrors', false)?.toString()?.trim()?.toLowerCase() in ['1', 'true', 'yes', 'on'])
+	int fetchRows = (((params.getOrDefault('fetchsize', 1000) ?: 1000).toString().trim() as int) as int)
+	def batchSize = (((params.getOrDefault('batchsize', 100) ?: 100).toString().trim() as int) as int)
+	def noTrim = (params.getOrDefault('notrim', false)?.toString()?.trim()?.toLowerCase() in ['1', 'true', 'yes', 'on'])
 
 	try {
 		sql = connect(params)

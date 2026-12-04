@@ -105,7 +105,10 @@ All settings are controlled via environment variables. None are required — the
 | Variable | Default | Description |
 |---|---|---|
 | `WASQL_GROOVY_PORT` | `7070` | HTTP port the server listens on |
-| `WASQL_GROOVY_THREADS` | `128` | Request handler threads. Generous on purpose: a request waiting for a connection slot holds one, so this must stay well above the connection caps. Idle threads exit after 60 s. When all are busy and 512 more requests are queued, extra requests run on one-off overflow threads (logged), never on the server's dispatcher thread |
+| `WASQL_GROOVY_THREADS` | `128` | Request handler threads. Generous on purpose: a request waiting for a connection slot holds one, so this must stay well above the connection caps. Idle threads exit after 60 s. When all are busy and 512 more requests are queued, extra requests run on one-off overflow threads (logged), never on the server's dispatcher thread. Overflow threads are capped by `WASQL_GROOVY_OVERFLOW_MAX` |
+| `WASQL_GROOVY_OVERFLOW_MAX` | `32` | Overflow threads allowed at once. Past this, new requests get HTTP 503 "Busy" straight away instead of spawning threads until the JVM runs out of memory (logged at most once a minute) |
+| `WASQL_GROOVY_EVAL` | `1` | `0` (or `false`/`no`/`off`) turns `/eval` off; it then answers 403. `/eval` runs arbitrary Groovy for anyone holding the token, and WaSQL's PHP never calls it. Set it from `config.xml` with `<groovy_eval>0</groovy_eval>`: php-fpm clears the environment, so the launcher passes it through |
+| `WASQL_GROOVY_FILE_DIRS` | (none) | Extra folders `/queryfile` may write to, separated by `:` (`;` on Windows). `php/temp` and `php/temp2` of this install are always allowed. Set from `config.xml` with `<groovy_file_dirs>` |
 | `WASQL_GROOVY_CTREE_MAX_CONNECTIONS` | `16` | Default connection cap for **c-tree** databases (see *Connection caps*). Set it within your FairCom licence; a `max_connections` attribute on a `<database>` tag overrides it |
 | `WASQL_GROOVY_MAX_BODY_MB` | `16` | Max request body size in megabytes (protects against runaway SQL) |
 | `WASQL_GROOVY_IDLE_MINUTES` | `60` | Minutes of inactivity before auto-shutdown; `0` disables auto-shutdown |
@@ -650,17 +653,20 @@ The error log: the last 200 failed requests across every counted endpoint, newes
 
 ---
 
-### `GET /cancel?thread=wasql-handler-N`
+### `GET /cancel?thread=wasql-handler-N&id=N`
+
+Pass `id` (from `/status` → `inflight[].id`) whenever you have it. Thread names are reused by the pool, so without `id`, a cancel for a request that has just finished would hit whatever that thread is running now. With `id`, that case answers `cancelled: false` and leaves the newer request alone. The Groovy Manager and the watchdog's auto-cancel always send it.
 
 Cancels an in-flight request (thread names come from `/status` → `inflight`).
 
 1. **Aborts the request's JDBC connections** with `Connection.abort()`, falling back to `close()`. Each connection gets a 5-second limit on a separate daemon thread, so a driver that blocks on close can't hang `/cancel` itself.
+   - **If abort/close doesn't finish within 5 seconds, the server force-closes the driver's own socket.** `forceCloseDriverSockets()` finds the `java.net.Socket` objects inside the driver's connection by reflection and closes them. A thread blocked in a socket read ignores interrupts, so this is the only thing that frees it. For c-tree, `CtreeConnection.close()` waits behind the running statement, and the socket lives in `SQLXApi.clientSocket` / `CtreeSQLTransportImpl.socket`. The blocked read then throws `Socket closed` at once, and the request unwinds. This frees only our side: the database server may still finish the statement.
 2. **Interrupts the request's thread**, which ends sleeps and waits (for example in `/eval`).
 3. **Labels the failure.** The request then fails with `Cancelled from Groovy Manager (...)`, and a `CANCEL requested` line goes to the log.
 
-The response lists the outcome for each connection, for example `aborted+closed`, or `driver did not release the connection within 5s`.
+The response lists the outcome for each connection, for example `aborted+closed`, `driver did not release the connection within 5s - socket force-closed (1)`, or `... - no driver socket found`. In the last case, the thread is interrupted as a fallback.
 
-**What actually stops a query:** every driver module's row loop checks `wasqlCancelled` between rows and throws `request cancelled` once its request has been flagged. That's the dependable part. The c-tree driver, for example, reports `aborted+closed` but keeps fetching, and the row check stops it within a row. Abort/close covers the other case: a query still blocked in `executeQuery` before its first row. Whether that ends depends on the driver. If it doesn't, the request stays in flight; Restart or Force Kill the server. A cancelled `/queryfile` deletes its partial CSV.
+**What actually stops a query:** every driver module's row loop checks `wasqlCancelled` between rows and throws `request cancelled` once its request has been flagged. That's the dependable part. The c-tree driver, for example, reports `aborted+closed` but keeps fetching, and the row check stops it within a row. Abort/close covers the other case: a query still blocked in `executeQuery` before its first row. If the driver doesn't honour abort/close, the socket force-close ends the blocked read. It was added after a c-tree `GROUP BY` stayed in flight about 6 minutes past its auto-cancel. If even that fails, the request stays in flight; Restart or Force Kill the server. A cancelled `/queryfile` deletes its partial CSV.
 
 **How connections are tracked:** `loadModule` evaluates each driver module with a `wasqlTrackConnection` binding variable, and every driver's `connect()` calls it with its JDBC connection. A module run outside the server (the CLI `evalPHP` path) doesn't have the variable, so the call does nothing. **A new driver module should include the same two lines before `return sql` in its `connect()`**:
 
@@ -675,6 +681,16 @@ Its row loops (`while (rs.next())`, `while (true) { if (!rs.next()) break ...`, 
 // Groovy Manager cancel: stop between rows - some drivers (c-tree) ignore Connection.abort, so this is what stops them
 if (binding.hasVariable('wasqlCancelled') && binding.getVariable('wasqlCancelled').call()) throw new java.sql.SQLException('request cancelled')
 ```
+
+---
+
+### `POST /queryfile/{dbname}`
+
+Streams a SELECT straight to a CSV file on the server (PHP's `-filename`). The body is JSON: `{"query": "...", "filename": "/var/www/wasql/php/temp/x.csv"}`, plus optional `fetchsize`, `batchsize` and `skiperrors`.
+
+- **`filename` must be an absolute path inside `php/temp` or `php/temp2`** of this install, or inside a folder listed in `WASQL_GROOVY_FILE_DIRS` / `<groovy_file_dirs>`. Paths are compared after resolving symlinks and `..`, so a symlinked temp folder works.
+- **Script types are refused** (`.php`, `.phtml`, `.phar`, `.htaccess`, `.cgi`, `.pl`, `.py`, `.sh`, and names like `x.php.csv`). `php/temp` is served by the web server, so a query whose output looked like PHP could otherwise be written there and then run over HTTP.
+- A refused path answers **403**. A failed or cancelled query deletes its partial file.
 
 ---
 
