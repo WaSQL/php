@@ -178,6 +178,20 @@ Full grid machinery (SQL paging, search, `-quickfilters`, `-listview` token subs
 - **Cross-origin assets** (member photos etc. served by the other site) are still blocked by the calling site's `img-src`/CSP — serve them same-origin instead (a filesystem symlink into the docroot, or a proxy route), don't try to widen CSP from a page. **Unless the CSP itself is the thing you can edit** (an Apache `Header always set Content-Security-Policy` directive in a vhost conf you control, as with byuward/byustakes): then just add the other site's origin to `img-src`, e.g. `https://*.byustake.us` — a wildcard subdomain entry, matching the existing `https://*.paypal.com`/`https://*.venmo.com` style, covers every stake subdomain rather than one. **Diagnosing this**: a cross-origin image that loads fine via a direct/server-side fetch (curl, `file_get_contents`) but shows broken in the browser is the CSP-not-404 signature — confirm in browser devtools Network tab (Status column shows a blocked icon / "(blocked:csp)", not a 4xx/5xx) before chasing an upload/timing bug.
 - **Prod caveat:** the production DB user needs the same `GRANT SELECT ON otherdb.*` — a dev grant doesn't imply prod.
 
+### SQLite — joining across files with `attach` (added 2026-12-04)
+Two SQLite files can be joined in one query, but **not by running `ATTACH` from page code**: `database.php` resets `$dbh_sqlite` on every `db*` call, so each query is a fresh connection and an `ATTACH` is gone by the next call. Instead put an **`attach`** attribute on the `<database>` tag; `sqliteDBConnect()` → `sqliteAttachDatabases()` attaches the files every time it connects:
+```xml
+<database name="earnings" dbtype="sqlite" dbname="/var/www/sqlitedbs/earnings.sqlite" readonly="1"
+    attach="dg=/var/www/sqlitedbs/dumpgov/dumpgov.sqlite,x=/var/www/sqlitedbs/other.sqlite" />
+```
+```php
+$rows=dbQueryResults('earnings',"SELECT e.*, g.govid_1 FROM earnings e JOIN dg.dumpgov g ON g.dist_id=e.dist_id");
+```
+- Pairs are `alias=/absolute/path`, separated by `,` or `;`. Alias = letters/digits/underscore (not `main`/`temp`). SQLite allows 10 attached files by default.
+- **Attached files are read-only** on a `readonly="1"` connection (they inherit the mode). On a read-write connection they're attached as `file:…?mode=ro` **only if** the SQLite library has `USE_URI=1` in `PRAGMA compile_options`; otherwise they're attached read-write with a `debugValue` warning. **Use `readonly="1"` for report connections** to guarantee it.
+- A missing file or bad alias is skipped with a `debugValue` note. The connection still works, and queries that use that alias fail with `no such table`.
+- **`readonly="1"` is the attribute that opens a SQLite connection read-only** (`$params['-readonly']`), not `dbmode`. Use it for files the web user can't (or shouldn't) write, such as files pushed in by another server. Since 2026-12-04 a read-only connection also skips the `PRAGMA journal_mode = wal` that `sqliteDBConnect` otherwise runs. That pragma is a write, so on a read-only file it could only fail with "attempt to write a readonly database".
+
 ### Merging a second event source into `getCalendar()`'s month grid — `-events`, not `-event_table` hacking
 `getCalendar()` (core `php/common.php`) takes **either or both** `-event_table` (queries one local table itself) **and** `-events` (an array you already fetched, from anywhere — a cross-DB schema-qualified read, an API, hand-built records). Both feed the *same* per-day bucket, so you can show a foreign/other-source calendar alongside a local table without touching core or hand-rolling a `UNION` query:
 ```php
@@ -913,6 +927,22 @@ Some Postgres deployments publish `public.system_*` foreign tables (`file_fdw` o
 - **An empty result is ambiguous and must never render green.** The probes that shell out to optional tooling return **no rows** rather than erroring when the tool is missing or unreadable by the `postgres` OS user, so "0 failed units" and "could not look" are indistinguishable from SQL. Render those as neutral, say "returned nothing", and list them in a footnote.
 
 ---
+
+## Field-level encryption — the `fieldcrypt` extra (added 2026-12-04)
+To store sensitive values (SSNs, gov ids, passport numbers) encrypted in any database or file, use `loadExtras('fieldcrypt');` (`php/extras/fieldcrypt.php`):
+```php
+loadExtras('fieldcrypt');
+$enc  = fieldEncrypt($govid, $dist_id, $CONFIG['dumpgov_key']);   // "v1:..." | null (empty input) | false (error)
+$govid= fieldDecrypt($enc,  $dist_id, $CONFIG['dumpgov_key']);   // plaintext | null | false (wrong key/aad/tampered)
+if($govid===false){ $err=fieldCryptLastError(); }
+echo fieldMask($govid);                                          // 111-22-3333 -> ***-**-3333 (last 4 kept)
+fieldIsEncrypted($v);                                            // looks like a v1 value?
+```
+- **Format v1:** `v1:` + base64(iv[12] . tag[16] . ciphertext). AES-256-GCM with a random IV per value, and the AES key is `sha256($key)`. The key must be at least 32 characters; keep it in `config.xml`, never in page code.
+- **`$aad`** binds a value to its row: pass the row id (e.g. `dist_id`) on both encrypt and decrypt, so a value copied onto another row won't decrypt. GCM authenticates, so a wrong key, aad or tampered value returns `false` rather than garbage.
+- **Don't decrypt in SQL.** There's deliberately no SQL function for it: anyone who can run SQL on that connection could decrypt everything. Decrypt in PHP, only for the columns and users that need it, and show `fieldMask()` by default.
+- **This replaces `encrypt()`/`decrypt()` in `common.php`.** Those are a reversible byte shift keyed by the salt, not encryption, so don't use them for anything sensitive. dexpdq's `commonEncryptGovId()` still uses them, and that's slated to move to `fieldEncrypt`.
+- **Interop:** any code that does `openssl_encrypt($plain,'aes-256-gcm',hash('sha256',$key,true),OPENSSL_RAW_DATA,$iv,$tag,$aad,16)` and stores `'v1:'.base64_encode($iv.$tag.$ct)` produces compatible values. The dexpdq SFTP-DUMPGOV producer (script 4265) builds `dumpgov.sqlite` this way, with `$aad` = `dist_id`, and stores a `meta.key_check` that decrypts (aad `meta`) to `dumpgov-key-check`.
 
 ## SFTP — which extra to use (verified 2026-08)
 Four SFTP extras exist and they are **not interchangeable**; picking wrong wastes an afternoon on an error that looks like bad credentials but is not. Decide by what the *server* runs, not by which file looks newest:

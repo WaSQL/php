@@ -20,7 +20,8 @@ Queries a SQLite 3 database **file** through PHP's bundled `SQLite3` class. Ther
 | attribute | used for |
 |---|---|
 | `dbname` | **path to the database file** — the only required attribute |
-| `dbmode` | open mode. Read-only opens with `SQLITE3_OPEN_READONLY`; otherwise `SQLITE3_OPEN_READWRITE | SQLITE3_OPEN_CREATE` |
+| `readonly` | `readonly="1"` opens with `SQLITE3_OPEN_READONLY` (and skips the WAL pragma); otherwise `SQLITE3_OPEN_READWRITE | SQLITE3_OPEN_CREATE`. (`dbmode` does not select the open mode.) |
+| `attach` | `alias=/path/file.sqlite[,alias2=/path2]`: other files attached at every connect, so one query can `JOIN alias.table`. Read-only on a `readonly="1"` connection. See `sqliteAttachDatabases()` and `wasql_reference.md` → "SQLite — joining across files". |
 
 A **relative `dbname` is resolved against the docroot**: `sqliteDBConnect` tries `$_SERVER['DOCUMENT_ROOT']/<dbname>`, then one and two directories above it, before giving up with `$CONFIG['sqlite_error'] = "dbname does not exist"`.
 

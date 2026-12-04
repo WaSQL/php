@@ -975,6 +975,81 @@ function sqliteParseConnectParams($params=array()){
 	}
 	return $params;
 }
+//---------- begin function sqliteAttachDatabases ----------
+/**
+* @describe attaches other sqlite files to an open connection so a single query can join across files.
+*	Called by sqliteDBConnect when the <database> tag has an attach attribute. Every db* call reconnects
+*	(database.php resets $dbh_sqlite), so an ATTACH run from page code would not survive to the next query -
+*	this is why attaching happens at connect time.
+*	Attached files are opened READ-ONLY: on a readonly="1" connection they inherit read-only; otherwise they are
+*	attached with a file: URI ?mode=ro when the sqlite library supports URI filenames. If it does not, the file is
+*	attached normally and a debugValue warning says so - add readonly="1" to the tag to guarantee read-only.
+*	A file that is missing or fails to attach is skipped with a debugValue note (the connection still works;
+*	queries that use that alias fail with "no such table").
+* @param dbh SQLite3 - the open connection
+* @param attach string - "alias=/path/file.sqlite" pairs separated by comma or semicolon. Alias: letters, digits, underscore.
+* @param readonly boolean - true when the main connection was opened read-only
+* @return integer number of files attached
+* @usage
+*	<database name="earnings" dbtype="sqlite" dbname="/var/www/sqlitedbs/earnings.sqlite" readonly="1"
+*		attach="dg=/var/www/sqlitedbs/dumpgov/dumpgov.sqlite" />
+*	dbQueryResults('earnings',"SELECT e.*, g.govid_1 FROM earnings e JOIN dg.dumpgov g ON g.dist_id=e.dist_id");
+*/
+function sqliteAttachDatabases($dbh,$attach,$readonly=false){
+	$attached=0;
+	$pairs=preg_split('/[,;]+/',trim((string)$attach),-1,PREG_SPLIT_NO_EMPTY);
+	if(!count($pairs)){return 0;}
+	//URI filenames (file:...?mode=ro) only work when the library was built with them enabled
+	$uri_ok=false;
+	if(!$readonly){
+		try{
+			$opts=@$dbh->query("PRAGMA compile_options");
+			if($opts){
+				while($row=$opts->fetchArray(SQLITE3_NUM)){
+					if(stripos((string)$row[0],'USE_URI=1')!==false){$uri_ok=true;break;}
+				}
+			}
+		}
+		catch(Throwable $e){$uri_ok=false;}
+	}
+	foreach($pairs as $pair){
+		$parts=explode('=',$pair,2);
+		$alias=trim($parts[0]);
+		$path=isset($parts[1])?trim($parts[1]):'';
+		if(!preg_match('/^[a-z_][a-z0-9_]*$/i',$alias) || in_array(strtolower($alias),array('main','temp'))){
+			debugValue("sqliteAttachDatabases: invalid alias '{$alias}' (letters, digits, underscore; not main/temp)");
+			continue;
+		}
+		if(!strlen($path) || !is_file($path)){
+			debugValue("sqliteAttachDatabases: file for alias {$alias} not found: {$path}");
+			continue;
+		}
+		if($readonly){
+			$target=$path;
+		}
+		elseif($uri_ok){
+			//percent-encode the characters that mean something inside a URI
+			$target='file:'.str_replace(array('%','?','#'),array('%25','%3f','%23'),$path).'?mode=ro';
+		}
+		else{
+			$target=$path;
+			debugValue("sqliteAttachDatabases: sqlite has no URI support, so {$alias} is attached read-write - add readonly=\"1\" to the database tag");
+		}
+		try{
+			$ok=@$dbh->exec("ATTACH DATABASE '".SQLite3::escapeString($target)."' AS {$alias}");
+		}
+		catch(Throwable $e){
+			$ok=false;
+			debugValue("sqliteAttachDatabases: attach {$alias} failed: ".$e->getMessage());
+		}
+		if($ok){$attached++;}
+		elseif(!isset($e)){
+			debugValue("sqliteAttachDatabases: attach {$alias} failed: ".$dbh->lastErrorMsg());
+		}
+		unset($e);
+	}
+	return $attached;
+}
 //---------- begin function sqliteDBConnect ----------
 /**
 * @describe connects to a SQLITE database and returns the handle resource
@@ -1080,7 +1155,14 @@ function sqliteDBConnect($params=array()){
 
 		// WAL mode has better control over concurrency.
 		// Source: https://www.sqlite.org/wal.html
-		$dbh_sqlite->exec('PRAGMA journal_mode = wal;');
+		//(skipped on readonly connections: switching to WAL is a write, so it can only fail there)
+		if(!isset($params['-readonly']) || $params['-readonly']!=1){
+			$dbh_sqlite->exec('PRAGMA journal_mode = wal;');
+		}
+		//attach other sqlite files so one query can join across them (config.xml: attach="alias=/path/file.sqlite,alias2=/path/two.sqlite")
+		if(isset($params['-attach']) && strlen(trim($params['-attach']))){
+			sqliteAttachDatabases($dbh_sqlite,$params['-attach'],isset($params['-readonly']) && $params['-readonly']==1);
+		}
 		return $dbh_sqlite;
 	}
 	catch (Exception $e) {
