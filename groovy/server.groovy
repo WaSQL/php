@@ -924,9 +924,32 @@ boolean checkAuth(HttpExchange ex) {
     return false
 }
 
+//---------- begin function deleteIfOwn
+/**
+* @describe deletes the pid or token file only while it still holds THIS server's value. A Restart can launch the next
+*	server (which writes the same paths) while this JVM is still winding down - the port is already free, so PHP sees
+*	it as stopped. Deleting by path alone then removed the NEW server's files, leaving it running but unreachable
+*	("Port in use ... which WaSQL did not start" - bug #108).
+* @param params f File, own String
+*	f: PID_FILE or TOKEN_FILE
+*	own: the value this server wrote into it (PID or TOKEN)
+* @return boolean - true if the file was ours and is now deleted
+* @usage
+*	deleteIfOwn(PID_FILE, PID)
+*/
+boolean deleteIfOwn(File f, String own) {
+    try {
+        if (!f.isFile()) return false
+        if (f.text.trim() != own) return false
+        return f.delete()
+    } catch (Throwable ignored) {
+        return false
+    }
+}
+
 //---------- begin function doShutdown
 /**
-* @describe gracefully shuts the daemon down - deletes the pid/token files, stops the HTTP server and scheduler, then exits the JVM
+* @describe gracefully shuts the daemon down - deletes its own pid/token files (never a newer server's), stops the HTTP server and scheduler, then exits the JVM
 * @param params reason string
 *	reason: reason for shutdown, written to the log
 * @return void
@@ -939,8 +962,8 @@ void doShutdown(String reason) {
     // /shutdown and the idle watchdog can fire together - only the first one runs the shutdown
     if (!SHUTTING_DOWN.compareAndSet(false, true)) return
     log("Shutting down: ${reason}")
-    PID_FILE.delete()
-    TOKEN_FILE.delete()
+    deleteIfOwn(PID_FILE, PID)
+    deleteIfOwn(TOKEN_FILE, TOKEN)
     serverRef?.stop(5)
     closeAllPools('shutdown')
     schedulerRef?.shutdown()
@@ -1682,7 +1705,8 @@ void trimLogIfNeeded() {
 // launching process can detect that the JVM is alive during startup. If we waited
 // until just before server.start(), a caller polling for liveness would see no pid
 // file for the entire compile phase and wrongly conclude the process had crashed.
-Runtime.runtime.addShutdownHook(new Thread({ PID_FILE.delete(); TOKEN_FILE.delete() }))
+// The hook runs when the JVM exits - after doShutdown has freed the port, so a new server may already own these paths.
+Runtime.runtime.addShutdownHook(new Thread({ deleteIfOwn(PID_FILE, PID); deleteIfOwn(TOKEN_FILE, TOKEN) }))
 PID_FILE.text = "${PID}\n"
 
 // Log the Groovy and Java versions first thing — makes version-mismatch bugs

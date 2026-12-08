@@ -1770,9 +1770,10 @@ function dbGroovyEnsureServer($groovyDir,$tokenFile,$baseUrl){
 					$lastpid=(int)trim(@file_get_contents($pidFile));
 					if($lastpid>0){$result.=" WaSQL's last known Groovy pid was {$lastpid}.";}
 				}
-				$result.=" Stop that process (e.g. `kill ".(strlen($proc)?preg_replace('/^pid (\d+).*/','$1',$proc):"<pid>")."` on Linux, "
-				       ."or find it with `lsof -i :{$port}` / `ss -ltnp sport = :{$port}`), or set <groovy_port> to a free port "
-				       ."in config.xml. Log: {$logFile}";
+				$result.=" Stop that process (e.g. `kill ".(strlen($proc)?preg_replace('/^pid (\d+).*/','$1',$proc):"PID")."` on Linux, "
+				       ."or find it with `lsof -i :{$port}` / `ss -ltnp sport = :{$port}`), or set groovy_port to a free port "
+				       ."in config.xml. If it is this install's own server that lost its pid/token files, the Groovy Manager offers Force Kill for it. "
+				       ."Log: {$logFile}"; /* no <angle> placeholders: this text is often shown as HTML, where they vanish */
 				return $result;
 			}
 			$launched=true;
@@ -1851,7 +1852,7 @@ function dbGroovyLaunchServer($groovyDir){
 	$exe=dbGroovyFindExe();
 	if($exe===null){
 		return "dbGroovyQueryResults error: 'groovy' executable not found. "
-		      ."Install Groovy (https://groovy-lang.org) and add it to PATH, or set <groovy_home> in config.xml.";
+		      ."Install Groovy (https://groovy-lang.org) and add it to PATH, or set groovy_home in config.xml.";
 	}
 	//Pre-flight: bail out with a clear reason if Groovy/Java are too old, rather than
 	//launching a server that will only die with cryptic compilation errors.
