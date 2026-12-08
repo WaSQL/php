@@ -109,6 +109,7 @@
 
 <view:tables_fields>
 <div class="w_bigger"><span class="<?=$_SESSION['db']['dbicon'];?>"></span> <?=$_SESSION['db']['displayname'];?></div>
+<?=sqlpromptTablesNotice();?>
 <div style="max-height:40vh;overflow:auto;padding-right:5px">
 	<ul style="margin-top:0px;" class="nav-list <?=configValue('admin_color');?>"  >
 		<view:table>
