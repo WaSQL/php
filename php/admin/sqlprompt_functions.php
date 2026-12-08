@@ -392,22 +392,50 @@ ENDOFLINK;
 	}
 	return $recs;
 }
+//---------- begin function sqlpromptGetTables ----------
+/**
+* @describe returns the table list for the SQL Prompt side panel (cached 1 minute).
+*	An empty result is never served from cache: it is re-fetched live so that
+*	$sqlprompt_tables_notice explains WHY the list is empty (an error, or a diagnosis).
+* @param dbname string - database name from config.xml; blank = the site database
+* @return array - table names
+* @usage $tables=sqlpromptGetTables($db['name']);
+*/
 function sqlpromptGetTables(string $dbname=''){
+	global $sqlprompt_tables_notice;
+	$sqlprompt_tables_notice='';
 	$schema=commonCoalesce($_REQUEST['schema'],'');
 	//cache for 1 minute
-	return getStoredValue(
+	$tables=getStoredValue(
 	    function() use ($dbname, $schema) {
 	        return sqlpromptGetTablesLive($dbname, $schema);
 	    },
 	    false,
 	    0.0166
 	);
-	// $code="return sqlpromptGetTablesLive('{$dbname}','{$schema}');";
-	// return getStoredValue($code, false, 0.0166);
+	//empty list: run it live (uncached) so the notice gets set for this request
+	if(!is_array($tables) || !count($tables)){
+		$tables=sqlpromptGetTablesLive($dbname, $schema);
+	}
+	return $tables;
 }
+//---------- begin function sqlpromptGetTablesLive ----------
+/**
+* @describe fetches the table list for the SQL Prompt side panel. On failure or an
+*	empty list it sets the global $sqlprompt_tables_notice to the error / diagnosis
+*	and returns an empty array (never an error string).
+* @param dbname string - database name from config.xml; blank = the site database
+* @param schema string - optional schema override
+* @return array - table names
+* @usage $tables=sqlpromptGetTablesLive('mydb');
+*/
 function sqlpromptGetTablesLive($dbname='',$schema=''){
 	global $CONFIG;
 	global $DATABASE;
+	global $sqlprompt_tables_notice;
+	$sqlprompt_tables_notice='';
+	//clear any error left by an earlier db call this request so dbLastError() below is ours
+	dbSetLast(array('error'=>''));
 	if(strlen($dbname)){
 		if(strlen($schema)){
 			$DATABASE[$dbname]['dbschema']=$schema;
@@ -416,7 +444,17 @@ function sqlpromptGetTablesLive($dbname='',$schema=''){
 	}
 	else{
 		$tables=getDBTables();
-	}	
+	}
+	//groovy metadata returns an error STRING on failure; native drivers return [] and record dbLastError()
+	if(!is_array($tables)){
+		$sqlprompt_tables_notice=is_string($tables) && strlen($tables)?$tables:'Unable to list tables (no error returned)';
+		return array();
+	}
+	if(!count($tables)){
+		$err=dbLastError();
+		$sqlprompt_tables_notice=strlen($err)?$err:sqlpromptDiagnoseNoTables($dbname);
+		return array();
+	}
 	if(isset($CONFIG['sqlprompt_tables'])){
 		if(!is_array($CONFIG['sqlprompt_tables'])){
 			$CONFIG['sqlprompt_tables']=preg_split('/\,/',$CONFIG['sqlprompt_tables']);
@@ -451,6 +489,59 @@ function sqlpromptGetTablesLive($dbname='',$schema=''){
 		}
 	}
 	return $tables;
+}
+//---------- begin function sqlpromptDiagnoseNoTables ----------
+/**
+* @describe explains why a database that connected without error returned no tables.
+*	For ctree it inspects the admin.systables catalog: a database holding only the
+*	built-in system tables (tbltype S) means the data files are not linked into this
+*	SQL database (or dbname points at the wrong one).
+* @param dbname string - database name from config.xml
+* @return string - human-readable diagnosis
+* @usage $why=sqlpromptDiagnoseNoTables('cmm1_ctree03_groovy');
+*/
+function sqlpromptDiagnoseNoTables($dbname=''){
+	global $DATABASE;
+	global $CONFIG;
+	$db=strlen($dbname) && isset($DATABASE[$dbname])?$DATABASE[$dbname]:$CONFIG;
+	$dbtype=isset($db['dbtype'])?strtolower($db['dbtype']):'';
+	$where=(isset($db['dbname'])?$db['dbname']:$dbname).(isset($db['dbhost'])?" on {$db['dbhost']}":'');
+	$msg="Connected to {$where} without error, but no tables were returned.";
+	switch($dbtype){
+		case 'ctree':
+			$recs=dbQueryResults($dbname,"SELECT tbltype, count(*) AS cnt FROM admin.systables GROUP BY tbltype");
+			if(!is_array($recs)){
+				return $msg.' Catalog check failed: '.(is_string($recs)?$recs:'unknown error');
+			}
+			if(!count($recs)){
+				$err=dbLastError();
+				return $msg.' Catalog check failed: '.(strlen($err)?$err:'admin.systables returned no rows');
+			}
+			$system=0;
+			$user=0;
+			foreach($recs as $rec){
+				if(strtoupper(trim($rec['tbltype']))=='S'){$system+=(int)$rec['cnt'];}
+				else{$user+=(int)$rec['cnt'];}
+			}
+			if($user==0){
+				return $msg." The catalog has {$system} system tables and 0 user tables: the data files are not linked into this SQL database, or dbname should name a different database.";
+			}
+			return $msg." The catalog lists {$user} user tables, so the table listing itself is failing - check the logs.";
+		break;
+	}
+	return $msg.' Check that dbname/dbschema point at the right database and that this user can see its tables.';
+}
+//---------- begin function sqlpromptTablesNotice ----------
+/**
+* @describe renders the reason the table list is empty (set by sqlpromptGetTablesLive), or '' when there is none
+* @return string - HTML notice
+* @usage echo sqlpromptTablesNotice();
+*/
+function sqlpromptTablesNotice(){
+	global $sqlprompt_tables_notice;
+	if(!is_string($sqlprompt_tables_notice) || !strlen($sqlprompt_tables_notice)){return '';}
+	$msg=encodeHtml($sqlprompt_tables_notice);
+	return '<div class="w_smaller" style="margin:5px 5px 5px 0;padding:6px 8px;border-left:3px solid #d9534f;background:rgba(217,83,79,0.08);white-space:normal;"><span class="icon-warning"></span> '.$msg.'</div>';
 }
 function sqlpromtFormatSQL($query){
 	//format is messing up fields like updated_date and lastupdated so lets skip it for not
