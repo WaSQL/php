@@ -66,19 +66,73 @@ function groovyAdminCall($path,$timeout=3){
 
 //---------- begin function groovyAdminWaitStopped
 /**
-* @describe waits until the server is gone - nothing on the port and no live pid
+* @describe waits until the server is gone - nothing on the port, no live pid, and (when $pid is given) that process
+*	has actually exited. The port frees and the pid file goes several seconds BEFORE the JVM exits (it still closes its
+*	pools and scheduler), so starting a new server on those two signals alone raced the old one (bug #108).
 * @param $seconds int - max seconds to wait
+* @param $pid int - pid of the server being stopped, read BEFORE /shutdown (0 = do not wait on a process)
 * @return bool - true if it stopped in time
-* @usage if(!groovyAdminWaitStopped(10)){...}
+* @usage if(!groovyAdminWaitStopped(15,$pid)){...}
 */
-function groovyAdminWaitStopped($seconds=10){
+function groovyAdminWaitStopped($seconds=10,$pid=0){
 	$cfg=groovyAdminConfig();
 	$until=microtime(true)+$seconds;
 	while(microtime(true) < $until){
-		if(!dbGroovyPortInUse($cfg['base_url']) && !dbGroovyServerAlive()){return true;}
+		if(!dbGroovyPortInUse($cfg['base_url']) && !dbGroovyServerAlive() && !groovyAdminProcessAlive($pid)){return true;}
 		usleep(250000);
 	}
 	return false;
+}
+
+//---------- begin function groovyAdminOrphanPid
+/**
+* @describe pid of the process holding the Groovy port when it is provably THIS install's server.groovy (its pid/token
+*	files are gone, so WaSQL cannot reach it). Strict on purpose - Force Kill is offered on it: Linux only, and the
+*	process command line must name server.groovy and either include this install's groovy dir or run with this
+*	install's php dir as its working directory (how dbGroovyEnsureServer launches it). Anything unreadable = 0.
+* @return int - pid, or 0 when there is none or it cannot be proven to be ours
+* @usage $pid=groovyAdminOrphanPid();
+*/
+function groovyAdminOrphanPid(){
+	if(PHP_OS_FAMILY==='Windows'){return 0;}
+	$cfg=groovyAdminConfig();
+	$who=dbGroovyPortProcess($cfg['port']);
+	if(!preg_match('/^pid (\d+)/',$who,$m)){return 0;}
+	$pid=(int)$m[1];
+	if($pid<=0 || !is_readable("/proc/{$pid}/cmdline")){return 0;}
+	$slashes=function($s){return preg_replace('#/+#','/',(string)$s);}; /* getWasqlPath('/groovy') can yield ".../wasql//groovy" */
+	$cmd=$slashes(str_replace("\0",' ',(string)@file_get_contents("/proc/{$pid}/cmdline")));
+	if(strpos($cmd,'server.groovy')===false){return 0;}
+	if(strpos($cmd,$slashes($cfg['groovy_dir']).'/server.groovy')!==false){return $pid;}
+	$cwd=@readlink("/proc/{$pid}/cwd");
+	$php=realpath(getWaSQLPath('php'));
+	if($cwd!==false && $php!==false && rtrim($cwd,'/')===rtrim($php,'/')){return $pid;}
+	return 0;
+}
+
+//---------- begin function groovyAdminProcessAlive
+/**
+* @describe true while process $pid is still running as the Groovy server. Unlike dbGroovyServerAlive() it does not
+*	need the pid file, which the server deletes at the START of its shutdown.
+* @param $pid int - process id (0 or less = false)
+* @return bool
+* @usage if(groovyAdminProcessAlive($pid)){...}
+*/
+function groovyAdminProcessAlive($pid){
+	$pid=(int)$pid;
+	if($pid<=0){return false;}
+	if(PHP_OS_FAMILY==='Windows'){
+		$out=array();
+		@exec('tasklist /FI "PID eq '.$pid.'" /NH 2>NUL',$out);
+		foreach($out as $line){if(preg_match('/\b'.$pid.'\b/',$line)){return true;}}
+		return false;
+	}
+	if(is_dir("/proc/{$pid}")){return dbGroovyPidIsServer($pid);}
+	if(is_dir('/proc/self')){return false;} /* /proc exists and the pid is not in it: gone */
+	if(function_exists('posix_kill')){return @posix_kill($pid,0);}
+	$out=array();$ret=1;
+	@exec('ps -p '.$pid.' 2>/dev/null',$out,$ret);
+	return $ret===0 && count($out)>1;
 }
 
 //---------- begin function groovyAdminStatus
@@ -146,11 +200,20 @@ function groovyAdminStatus(){
 	}
 	elseif($portInUse){
 		$who=dbGroovyPortProcess($cfg['port']);
+		$orphan=groovyAdminOrphanPid();
 		$status['state']='foreign';
 		$status['label']='Port in use';
 		$status['class']='is-danger';
-		$status['hint']="Port {$cfg['port']} is held by ".(strlen($who)?$who:'another process')
-			.", which WaSQL did not start (or whose pid/token files are gone). WaSQL cannot start its server until that process is stopped.";
+		if($orphan>0){
+			//this install's own server whose pid/token files are gone - it cannot be reached, but it can be killed
+			$status['pid']=$orphan;
+			$status['hint']="Port {$cfg['port']} is held by this install's own Groovy server (pid {$orphan}), but its pid/token files are gone, "
+				."so WaSQL can no longer talk to it. Force Kill it; a fresh server starts on the next Groovy query.";
+		}
+		else{
+			$status['hint']="Port {$cfg['port']} is held by ".(strlen($who)?$who:'another process')
+				.", which WaSQL did not start (or whose pid/token files are gone). WaSQL cannot start its server until that process is stopped.";
+		}
 	}
 	else{
 		$status['hint']='Not running. It starts automatically on the next Groovy query, or use Start.';
@@ -184,6 +247,7 @@ function groovyAdminActions($state,$pid){
 		case 'legacy':  $keys=array('restart','reload','stop','kill'); break;
 		case 'hung':    $keys=array('restart','stop','kill'); break;
 		case 'stopped': $keys=array('start'); break;
+		case 'foreign': $keys=array('kill'); break; /* only offered when $pid is this install's orphaned server (groovyAdminOrphanPid) */
 		default:        $keys=array(); break;
 	}
 	$rows=array();
@@ -408,17 +472,20 @@ function groovyAdminStart(){
 
 //---------- begin function groovyAdminStop
 /**
-* @describe asks the server to shut down (/shutdown) and waits up to 10 seconds for it to exit
+* @describe asks the server to shut down (/shutdown) and waits up to 15 seconds for its process to exit (not just for
+*	the port to free - see groovyAdminWaitStopped), so a Restart never launches the next server beside a dying one
 * @return string - empty on success, otherwise why it is still running
 * @usage $err=groovyAdminStop();
 */
 function groovyAdminStop(){
+	//read the pid BEFORE /shutdown: the server deletes its pid file first thing when it starts shutting down
+	$pid=groovyAdminPid();
 	$r=groovyAdminCall('/shutdown');
-	if(groovyAdminWaitStopped(10)){return '';}
+	if(groovyAdminWaitStopped(15,$pid)){return '';}
 	if(!$r['ok']){
 		return "The server did not answer /shutdown ({$r['error']}). If it is hung, use Force Kill.";
 	}
-	return 'The server accepted /shutdown but is still running after 10 seconds. Use Force Kill if it does not exit.';
+	return 'The server accepted /shutdown but is still running after 15 seconds'.($pid>0?" (pid {$pid})":'').'. Use Force Kill if it does not exit.';
 }
 
 //---------- begin function groovyAdminKill
@@ -431,6 +498,8 @@ function groovyAdminStop(){
 function groovyAdminKill(){
 	$cfg=groovyAdminConfig();
 	$pid=groovyAdminPid();
+	//no pid file: the port may still be held by this install's own server that lost its files (bug #108)
+	if($pid <= 0){$pid=groovyAdminOrphanPid();}
 	if($pid <= 0){return 'There is no pid file, so there is no WaSQL-started process to kill.';}
 	//a stale pid file (JVM OOM-killed, pid since reused by a web worker) must never get that process killed
 	if(!dbGroovyPidIsServer($pid)){
@@ -448,7 +517,7 @@ function groovyAdminKill(){
 	else{
 		@exec('kill -9 '.$pid.' 2>&1');
 	}
-	if(!groovyAdminWaitStopped(5)){
+	if(!groovyAdminWaitStopped(5,$pid)){
 		return "pid {$pid} is still running - the web server user may not have permission to kill it. Kill it as root / an administrator.";
 	}
 	@unlink($cfg['pid_file']);
