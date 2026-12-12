@@ -25,7 +25,7 @@ function xlsxColName($n){
 */
 function xlsxXmlEsc($s){
 	$s=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/','',(string)$s);
-	return htmlspecialchars($s,ENT_XML1|ENT_QUOTES,'UTF-8');
+	return htmlspecialchars($s,ENT_XML1|ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
 //---------- begin function xlsxSheetName--------------------------------------
 /**

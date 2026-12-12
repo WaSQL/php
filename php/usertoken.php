@@ -42,6 +42,9 @@ function userTokenSecret(){
 	//cron works through several databases in one run, so remember one secret for each
 	$key=(isset($CONFIG['dbhost'])?$CONFIG['dbhost']:'').'|'.(isset($CONFIG['dbname'])?$CONFIG['dbname']:'');
 	if(isset($cache[$key])){return $cache[$key];}
+	if(isset($CONFIG['auth_secret']) && strlen($CONFIG['auth_secret'])){
+		commonLogMessage('user',"auth_secret in config.xml is ignored: it has ".strlen($CONFIG['auth_secret'])." characters and needs 32 or more. Using the _authkey table instead.");
+	}
 	$secret=isDBTable('_authkey')?userTokenStoredSecret():'';
 	if(!strlen($secret)){
 		//either statement fails harmlessly when another request got there first
