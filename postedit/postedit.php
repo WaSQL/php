@@ -100,6 +100,8 @@ if(isset($xml['settings'])){
 		}
 	}
 }
+// remove the locks of watchers that are gone: one that was killed or had its window closed could not do it itself
+posteditCleanStaleLocks($progpath);
 // acquire an exclusive lock
 $postedit['lock']=preg_replace('/[^a-z0-9]+/i','',$postedit['host']);
 $postedit['alock']="{$progpath}/{$postedit['lock']}_lock.txt";
@@ -144,12 +146,15 @@ if(!is_dir($postedit['afolder'])){
 else{
 	cli_set_process_title("{$postedit['afolder']} - cleaning");
 	echo " - cleaning".PHP_EOL;
-	if(file_exists($postedit['bfolder'])){
-		postEditCleanDir($postedit['bfolder']);
-		@rmdir($postedit['bfolder']);
+	//an empty mirror means the last download failed: the backup from before it is the copy worth keeping
+	if(posteditHasFiles($postedit['afolder'])){
+		if(file_exists($postedit['bfolder'])){
+			postEditCleanDir($postedit['bfolder']);
+			@rmdir($postedit['bfolder']);
+		}
+		posteditCopyDir($postedit['afolder'],$postedit['bfolder']);
+		postEditCleanDir($postedit['afolder']);
 	}
-	posteditCopyDir($postedit['afolder'],$postedit['bfolder']);
-	postEditCleanDir($postedit['afolder']);
 }
 //get the files
 echo " - writing local files".PHP_EOL;
@@ -164,11 +169,6 @@ while(1){
 	//deliver pending *nix signals on PHP < 7.1 (no async signals); harmless no-op otherwise / on Windows
 	if(function_exists('pcntl_signal_dispatch')){pcntl_signal_dispatch();}
 	shutdown_check();
-	$mypid=getmypid();
-	if($postedit['pid'] != $mypid){
-		abortMessage("another postedit process took over...");
-		exit;
-	}
 	//check for local changes
 	checkForChanges();
 	$countdown-=1;
@@ -278,12 +278,15 @@ function fileChanged($afile){
 		$field		=>$content,
 		'-ipv4'		=>1,
 		'_return'	=>'XML',
-		'-nossl'	=>1,
 		'-follow'	=>1,
 		'-xml'		=>1,
-		'_md5sha'	=> $postedit['md5sha'][$idx]
+		//what the server holds: the hash from before the last save that did not go through, if there was one
+		'_md5sha'	=> isset($postedit['unsaved'][$idx])?$postedit['unsaved'][$idx]:$postedit['md5sha'][$idx]
 	);
+	if(!empty($postedit['skipsslcheck'])){$postopts['-nossl']=1;}
+	//remember this content so it is not posted again every second, and the server's hash until it is saved
 	$postedit['md5sha'][$idx]=$md5sha;
+	$postedit['unsaved'][$idx]=$postopts['_md5sha'];
 	$url=buildHostUrl();
 	$post=postURL($url,$postopts);
 POSTFILE:
@@ -293,8 +296,14 @@ POSTFILE:
 		$xml = (array)readXML("<postedit>{$post['body']}</postedit>");
 		$json=json_encode($xml);
 	}
-	if(isset($post['curl_info']['http_code']) && $post['curl_info']['http_code'] != 200){
+	if(isset($post['error']) && commonStrlen($post['error'])){
+		abortMessage("POST ERROR ".$post['error']);
+	}
+	elseif(!isset($post['curl_info']['http_code']) || $post['curl_info']['http_code'] != 200){
     	abortMessage("{$post['curl_info']['http_code']} error posting file to server");
+	}
+	elseif(stringContains($post['body'],'form id="loginform"')){
+		abortMessage('Invalid Login Credentials. Not saved.');
 	}
 	elseif(isset($xml['fatal_error'])){
 		$error=" - fatal error posting. ".PHP_EOL.$xml['fatal_error'];
@@ -303,26 +312,62 @@ POSTFILE:
 	elseif(isset($xml['refresh_error'])){
 		//alert=true: a Y/N prompt is waiting on the developer, so sound now rather than after the pass
 		$ok=errorMessage($xml['refresh_error']." attention required",true);
-    	echo "   Refresh Now? Y or N: ";
+    	echo "   Refresh now? This replaces your local files with the server's. Y or N: ";
 		$s = stream_get_line(STDIN, 1024, PHP_EOL);
-		$s=strtolower($s);
-		if($s != 'n'){
+		$s=strtolower(trim($s));
+		if($s == 'y'){
         	writeFiles();
 		}
+		$ok=errorMessage(" - {$filename} was NOT saved");
+		return false;
 	}
 	elseif(isset($xml['error'])){
 		$ok=errorMessage($xml['error']. "attention required",true);
     	echo "   Overwrite Anyway? Y or N: ";
 		$s = stream_get_line(STDIN, 1024, PHP_EOL);
 		$s=strtolower($s);
-		if($s == 'y'){
+		if(strtolower(trim($s)) == 'y'){
 			$postopts['_overwrite']=1;
         	$post=postURL($url,$postopts);
         	goto POSTFILE;
 		}
+		$ok=errorMessage(" - {$filename} was NOT saved");
+		return false;
 	}
+	//a saved record answers <edit_result> with a number; anything else did not save
+	if(!preg_match('/<edit_result>(.*?)<\/edit_result>/s',$post['body'],$m) || !preg_match('/^\s*[0-9]+\s*$/',$m[1])){
+		$why=isset($m[1])?$m[1]:trim(substr(strip_tags($post['body']),0,300));
+		$ok=errorMessage(" - {$filename} was NOT saved. The server answered: {$why}");
+		return false;
+	}
+	unset($postedit['unsaved'][$idx]);
 	$ok=successMessage(" - Successfully updated");
 	return true;
+}
+/**
+* @describe true when a mirror folder holds any file of its own (dot files and README.md are never cleaned, so do not count)
+* @param dir string - folder
+* @return boolean
+* @usage if(posteditHasFiles($postedit['afolder'])){...back it up...}
+*/
+function posteditHasFiles($dir){
+	if(!is_dir($dir)){return false;}
+	foreach(scandir($dir) as $file){
+		if(substr($file,0,1)=='.' || strtolower($file)=='readme.md'){continue;}
+		if(!is_dir("{$dir}/{$file}") || posteditHasFiles("{$dir}/{$file}")){return true;}
+	}
+	return false;
+}
+/**
+* @describe replaces the apikey in anything about to be shown or written to disk
+* @param str string
+* @return string
+*/
+function posteditHideKey($str){
+	global $postedit;
+	$key=isset($postedit['apikey'])?(string)$postedit['apikey']:'';
+	if(strlen($key) < 8){return $str;}
+	return str_replace(array($key,urlencode($key)),'[apikey]',$str);
 }
 
 function posteditCopyDir( $source, $target ) {
@@ -346,11 +391,12 @@ function posteditCopyDir( $source, $target ) {
         copy( $source, $target );
     }
 }
+/**
+* @describe stops this watcher when a newer one for the same site has taken the lock: both would post the same changes
+* @return null
+*/
 function shutdown_check(){
-	global $postedit;
-	$tpid=getFileContents($postedit['alock']);
-	$pid=getmypid();
-	if(trim($tpid) != $pid){
+	if(posteditTakenOver()){
 		abortMessage("Another postedit process took control. Exiting.");
 		exit;
 	}
@@ -378,12 +424,12 @@ function writeFiles(){
 		'postedittables'=>$tables,
 		'apimethod'	=>"posteditxmlfromjson",
 		'encoding'	=>"base64",
-		'-nossl'=>1,
 		'-ipv4'=>1,
 		'-follow'=>1,
 		'-xml'=>1,
 		'json'=>$json
 	);
+	if(!empty($postedit['skipsslcheck'])){$postopts['-nossl']=1;}
 	$post=postURL($url,$postopts);
 	//$ok=file_put_contents("{$postedit['progpath']}\\writefiles.txt",$post['body']);
 	//echo "writeFiles - got files from server".PHP_EOL;
@@ -426,8 +472,8 @@ function writeFiles(){
 	}
 	elseif(!isset($xml['WASQL_RECORD'])){
 		$progpath=dirname(__FILE__);
-		setFileContents("{$progpath}/postedit_results.xml",$post['body']);
-		$msg="Error - no WaSQL RECORD".PHP_EOL.printValue($postopts).$post['body'];
+		setFileContents("{$progpath}/postedit_results.xml",posteditHideKey($post['body']));
+		$msg="Error - no WaSQL RECORD (reply saved in postedit_results.xml)".PHP_EOL.substr($post['body'],0,500);
 		abortMessage($msg);
 	}
 	//fix the one record issue
@@ -610,6 +656,7 @@ function writeFiles(){
 			$md5sha=md5_file($afile).sha1_file($afile);
 	    	$idx=preg_replace('/\//',"\\",$afile);
 	    	$postedit['md5sha'][$idx]=$md5sha;
+	    	unset($postedit['unsaved'][$idx]);
 		}
 	}
 	//check for editor command to run after writing files
@@ -690,6 +737,72 @@ function buildHostUrl(){
 	$url="{$http}://{$postedit['name']}/php/index.php";
 	return $url;
 }
+/**
+* @describe true when the lock file names another process. A lock file that has gone missing is written again.
+* @return boolean
+* @usage if(posteditTakenOver()){abortMessage("Another postedit process took control. Exiting.");}
+*/
+function posteditTakenOver(){
+	global $postedit;
+	clearstatcache(true,$postedit['alock']);
+	if(!is_file($postedit['alock'])){
+		@file_put_contents($postedit['alock'],getmypid());
+		return false;
+	}
+	//empty or unreadable means it is being written: look again on the next pass
+	$lockpid=trim((string)@file_get_contents($postedit['alock']));
+	return preg_match('/^[0-9]+$/',$lockpid) && (int)$lockpid !== getmypid();
+}
+/**
+* @describe deletes the *_lock.txt files of watchers that are no longer running
+* @param dir string - folder holding the lock files
+* @return int - how many were deleted
+* @usage posteditCleanStaleLocks($progpath);
+*/
+function posteditCleanStaleLocks($dir){
+	$locks=glob("{$dir}/*_lock.txt");
+	if(!$locks){return 0;}
+	$running=posteditRunningPids();
+	//when the process list cannot be read, keep everything
+	if($running===null){return 0;}
+	$cnt=0;
+	foreach($locks as $lock){
+		$pid=trim((string)@file_get_contents($lock));
+		//an empty file may be a lock another watcher is writing right now
+		if(!preg_match('/^[0-9]+$/',$pid)){
+			if(time()-(int)@filemtime($lock) < 60){continue;}
+		}
+		elseif(isset($running[(int)$pid])){continue;}
+		if(@unlink($lock)){$cnt+=1;}
+	}
+	return $cnt;
+}
+/**
+* @describe the process ids of the PHP processes running now, as array keys, or null if they cannot be listed
+* @return array|null
+* @usage $pids=posteditRunningPids();
+*/
+function posteditRunningPids(){
+	$pids=array();
+	if(stripos(PHP_OS,'WIN')===0){
+		$image=basename(PHP_BINARY);
+		$out=array();
+		exec('tasklist /FO CSV /NH /FI "IMAGENAME eq '.$image.'"',$out,$code);
+		foreach($out as $line){
+			$cols=str_getcsv($line,',','"','');
+			if(isset($cols[1]) && strcasecmp($cols[0],$image)==0){$pids[(int)$cols[1]]=true;}
+		}
+	}
+	else{
+		$out=array();
+		exec('ps -A -o pid= -o args=',$out,$code);
+		foreach($out as $line){
+			if(preg_match('/^\s*([0-9]+)\s+.*php/i',$line,$m)){$pids[(int)$m[1]]=true;}
+		}
+	}
+	//this process is PHP, so a list without it is not to be trusted
+	return isset($pids[getmypid()])?$pids:null;
+}
 function posteditReleaseLock(){
 	global $postedit;
 	if(isset($postedit['alock']) && is_file($postedit['alock'])){
@@ -703,7 +816,8 @@ function posteditReleaseLock(){
 function abortMessage($msg){
 	global $postedit;
 	if(!is_string($msg)){$msg=json_encode($msg);}
-	$msg=trim($msg);
+	//server errors can echo the whole request back
+	$msg=trim(posteditHideKey($msg));
 	echo "Fatal Error: {$msg}".PHP_EOL;
 	//speak the first few words of the reason; wait for it - the watcher is exiting anyway and blocking guarantees it is heard in full
 	$reason=preg_replace('/^(fatal\s+error\s*\:?\s*)+/i','',$msg);
@@ -770,7 +884,7 @@ function posteditSay($wav,$text,$wait=false){
 */
 function errorMessage($msg,$alert=false){
 	global $postedit;
-	$msg=trim($msg);
+	$msg=trim(posteditHideKey($msg));
 	echo " - Error: {$msg}".PHP_EOL;
 	if(isset($postedit['pass'])){
 		$postedit['pass'][$postedit['pass_current']]=0;

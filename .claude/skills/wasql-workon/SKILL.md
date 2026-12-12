@@ -22,8 +22,8 @@ No browser and no `--shot` by default — startup launches the PostEdit watcher 
 
 **wamcp has no `setdb`/session-default database.** Call the wamcp `databases` tool to resolve `{alias}` (or `localhost` for `wasql`) to a `db_id`, then pass that `db_id` explicitly on every subsequent wamcp call (`query`, `schema`, `pagesrc`, `tables`, `fields`, `ddl`, `indexes`, `getdb`).
 
-## Auto-read the site briefing
-After the startup command, if `D:\wasql\{alias}.md` exists (e.g. `wired.md` for "work on wired"), Read it in the same turn and follow any standing check it defines. This is in addition to the normal startup, not a replacement — `{alias}` is still a valid site. `{alias}.md` is also where extra site-specific notes the developer asks you to save go (create it if missing). No such file → continue normally. See `workon.md` → "Auto-read a site briefing".
+## Site briefing: read it, create it, keep it current
+After the startup command, look for `D:\wasql\LOCAL\{alias}.md`, then `D:\wasql\{alias}.md`. If one exists, Read it in the same turn and follow any standing check it defines. **If neither exists, create `LOCAL\{alias}.md`** from what the startup already showed. For the rest of the session, **update it as you learn or change things** a later session would need (site facts, decisions, gotchas, where things stand), without being asked; correct stale entries and never write secrets into it. This is in addition to the normal startup, not a replacement. `work on wasql` only reads `wasql.md` if present and never creates it. Full rules: `workon.md` → "Site briefing".
 
 ## Alias resolution is literal, not semantic
 `{alias}` in "work on {alias} [page]" is looked up against `postedit/postedit.xml`'s `alias` list first, exactly as typed — don't pattern-match on wording. `postedit/postedit.xml` can have an alias literally named `localhost` — a real PostEdit-mirrored site, distinct from the `wasql` local-framework trigger even though both ultimately serve from `http://localhost`. "work on localhost" means that PostEdit alias; only the exact phrase "work on wasql" selects local framework mode.

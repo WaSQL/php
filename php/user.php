@@ -1,6 +1,7 @@
 <?php
 $progpath=dirname(__FILE__);
 include_once("{$progpath}/common.php");
+include_once("{$progpath}/usertoken.php");
 global $user_logfile;
 $user_scriptname=basename(__FILE__, '.php');
 $wpath=dirname( dirname(__FILE__) );
@@ -150,7 +151,7 @@ elseif(
 		$ok=commonLogMessage('user',"Apikey Auth failed for user ".($_REQUEST['username']??''));
 	}
 }
-elseif(isset($_REQUEST['_auth']) && strlen($_REQUEST['_auth'])){
+elseif(isset($_REQUEST['_auth']) && is_string($_REQUEST['_auth']) && strlen($_REQUEST['_auth'])){
 	//auth code
 	$rec=userDecodeAuthCode($_REQUEST['_auth']);
 	//confirm record is valid and active
@@ -164,7 +165,7 @@ elseif(isset($_REQUEST['_auth']) && strlen($_REQUEST['_auth'])){
 		$ok=commonLogMessage('user',"Auth failed for user ".($_REQUEST['username']??''));
 	}
 }
-elseif(isset($_REQUEST['_tauth']) && strlen($_REQUEST['_tauth'])){
+elseif(isset($_REQUEST['_tauth']) && is_string($_REQUEST['_tauth']) && strlen($_REQUEST['_tauth'])){
 	//temporary auth code
 	$rec=userDecodeTempAuthCode($_REQUEST['_tauth']);
 	//confirm record is valid and active
@@ -178,7 +179,7 @@ elseif(isset($_REQUEST['_tauth']) && strlen($_REQUEST['_tauth'])){
 		$ok=commonLogMessage('user',"Temp Auth failed for user ".($_REQUEST['username']??''));
 	}
 }
-elseif(isset($_REQUEST['_sessionid']) && strlen($_REQUEST['_sessionid'])){
+elseif(isset($_REQUEST['_sessionid']) && is_string($_REQUEST['_sessionid']) && strlen($_REQUEST['_sessionid'])){
 	//temporary auth code
 	$rec=userDecodeSessionAuthCode($_REQUEST['_sessionid']);
 	//confirm record is valid and active
@@ -286,7 +287,10 @@ elseif(isset($_COOKIE['WASQLGUID'])){
 		$USER=$rec;
 		$ok=userSetCookie($rec);
 	}
-	else{$_REQUEST['login_failed']=1;}
+	else{
+		if(substr_count((string)$_COOKIE['WASQLGUID'],'.')==2){$_REQUEST['login_failed']=1;}
+		commonSetCookie('WASQLGUID', null, -1, '/');
+	}
 }
 global $SETTINGS;
 if(isset($USER['_id'])){
@@ -302,199 +306,40 @@ if(isset($USER['_id'])){
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userGetApikey($rec=array()){
-	global $CONFIG;
-	global $USER;
-	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec);
-		}
-	}
-	if(!isset($rec['_id']) || !isNum($rec['_id'])){return null;}
-
-	$pw=userIsEncryptedPW($rec['password'])?userDecryptPW($rec['password']):$rec['password'];
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$auth=array(
-		encodeBase64(encrypt($CONFIG['dbname'],$cryptkey)),
-		encodeBase64(encrypt($rec['username'],$cryptkey)),
-	    encodeBase64(encrypt($pw,$cryptkey))
-	    );
-	return encodeBase64(implode(':',$auth));
-}
-/**
-* @exclude  - this function is for internal use only- excluded from docs
-*/
-function userDecodeApikey($apikey,$rec=array()){
-	global $CONFIG;
-	global $USER;
-	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec,1);
-		}
-	}
-	if(!isset($rec['_id']) || !isNum($rec['_id'])){
-		//$ok=commonLogMessage('user',"userDecodeApikey Failed - No rec.");
-		$_REQUEST['_login_error']="userDecodeApikey Failed - No rec.";
-		return null;
-	}
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$str=decodeBase64($apikey);
-	$parts=preg_split('/\:/',$str,3);
-	return array(
-		'dbname'=>decrypt(decodeBase64($parts[0]),$cryptkey),
-		'username'=>decrypt(decodeBase64($parts[1]),$cryptkey),
-		'password'=>decrypt(decodeBase64($parts[2]),$cryptkey)
-	);
+	return userTokenCreate($rec,'apikey');
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userDecodeApikeyAuth($apikey,$user){
-	$rec=getDBRecord(array('-table'=>'_users','-relate'=>1,'username'=>addslashes($user)));
-	if(!isset($rec['_id'])){return null;}
-	$info=userDecodeApikey($apikey,$rec);
-	//echo $user.printValue($info);exit;
-	//make sure username and $info['username'] match
-	if(!isset($info['username']) || $user != $info['username']){
-		//$ok=commonLogMessage('user',"userDecodeApikeyAuth Failed - {$user}.");
-		$_REQUEST['_login_error']="userDecodeApikeyAuth Failed";
-		return null;
-	}
+	$rec=userTokenUser($apikey,'apikey');
+	//the key has to belong to the user named beside it
+	if(!isset($rec['_id']) || !is_string($user) || strcasecmp($rec['username'],$user) != 0){return null;}
 	return $rec;
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userGetAuthCode($rec=array()){
-	global $USER;
-	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec);
-		}
-	}
-	if(!isset($rec['_id']) || !isNum($rec['_id'])){
-		//$ok=commonLogMessage('user',"userGetAuthCode Failed - no rec.");
-		$_REQUEST['_login_error']="userGetAuthCode Failed - no rec.";
-		return null;
-	}
-	$rec['apikey']=userGetApikey($rec);
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$auth=encrypt("{$rec['username']}:{$rec['apikey']}",$cryptkey);
-	return base64_encode("{$rec['_id']}.{$auth}");
+	return userTokenCreate($rec,'auth');
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userDecodeAuthCode($authcode){
-	//decode authcode to id.auth
-	$str=decodeBase64($authcode);
-	list($id,$auth)=array_pad(preg_split('/\./',$str,2),2,'');
-	if(!isNum($id)){
-		//$ok=commonLogMessage('user',"userDecodeAuthCode Failed - id is not a num.");
-		$_REQUEST['_login_error']="userDecodeAuthCode Failed - id is not a num.";
-		return null;
-	}
-	//get user record with that id
-	$rec=getDBRecordById('_users',$id,1);
-	if(!isset($rec['_id'])){
-		//$ok=commonLogMessage('user',"userDecodeAuthCode Failed - no rec.");
-		$_REQUEST['_login_error']="userDecodeAuthCode Failed - no rec.";
-		return null;
-	}
-	//decode username:apikey
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$str=decrypt($auth,$cryptkey);
-	list($user,$apikey)=preg_split('/\:/',$str,2);
-	if($rec['username'] != $user){
-		//$ok=commonLogMessage('user',"userDecodeAuthCode Failed - user {$user}.");
-		$_REQUEST['_login_error']="userDecodeAuthCode Failed - user.";
-		return null;
-	}
-	//decode apikey
-	$info=userDecodeApikey($apikey,$rec);
-	//make sure username and $info['username'] match
-	if(!isset($info['username']) || $user != $info['username']){
-		//$ok=commonLogMessage('user',"userDecodeAuthCode Failed - user2 {$user}.");
-		$_REQUEST['_login_error']="userDecodeAuthCode Failed - user2.";
-		return null;
-	}
-	return $rec;
+	return userTokenUser($authcode,'auth');
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userGetTempAuthCode($rec=array()){
-	global $USER;
-	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec);
-		}
-	}
-	if(!isset($rec['_id']) || !isNum($rec['_id'])){return null;}
-	$rec['apikey']=userGetApikey($rec);
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$rtime=time();
-	$auth=encrypt("{$rec['username']}:{$rtime}:{$rec['apikey']}",$cryptkey);
-	return base64_encode("{$rec['_id']}.{$auth}");
+	return userTokenCreate($rec,'tauth',userGetTempAuthLinkTimout()*60);
 }
 /**
 * @exclude  - this function is for internal use only- excluded from docs
 */
 function userDecodeTempAuthCode($authcode){
-	global $CONFIG;
-	//decode authcode to id.auth
-	$str=decodeBase64($authcode);
-	list($id,$auth)=array_pad(preg_split('/\./',$str,2),2,'');
-	if(!isNum($id)){
-		//$ok=commonLogMessage('user',"userDecodeTempAuthCode Failed - id is not a number.");
-		$_REQUEST['_login_error']="userDecodeTempAuthCode Failed - id";
-		return null;
-	}
-	//get user record with that id
-	$rec=getDBRecordById('_users',$id,1);
-	if(!isset($rec['_id'])){
-		//$ok=commonLogMessage('user',"userDecodeTempAuthCode Failed - no rec.");
-		$_REQUEST['_login_error']="userDecodeTempAuthCode Failed - no rec.";
-		return null;
-	}
-	//decode auth to username:ctime:apikey
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$str=decrypt($auth,$cryptkey);
-	list($user,$ctime,$apikey)=preg_split('/\:/',$str,3);
-	if($rec['username'] != $user){
-		//$ok=commonLogMessage('user',"userDecodeTempAuthCode Failed - user {$user}.");
-		$_REQUEST['_login_error']="userDecodeTempAuthCode Failed - user";
-		return null;
-	}
-	//decode apikey
-	$info=userDecodeApikey($apikey,$rec);
-	//make sure username and $info['username'] match
-	if(!isset($info['username']) || $user != $info['username']){
-		//$ok=commonLogMessage('user',"userDecodeTempAuthCode Failed - user2 {$user}.");
-		$_REQUEST['_login_error']="userDecodeTempAuthCode Failed - user2";
-		return null;
-	}
-	//make sure the atime is within the allowed time frame - 30 minutes
-	$minutes=isset($CONFIG['auth_timeout'])?$CONFIG['auth_timeout']:30;
-	$seconds=$minutes*60;
-	$elapsed=time()-$ctime;
-	if($elapsed > $seconds){
-		//$ok=commonLogMessage('user',"userDecodeTempAuthCode Failed - time elapsed.");
-		$_REQUEST['_login_error']="userDecodeTempAuthCode Failed - time";
-		return null;
-	}
-	return $rec;
+	return userTokenUser($authcode,'tauth');
 }
 //---------- begin function userGetTempAuthLink ----
 /**
@@ -530,70 +375,16 @@ function userGetTempAuthLink($rec=array(),$pagename=''){
 * @exclude  - this function is for internal use only and thus excluded from the manual
 */
 function userGetSessionAuthCode($rec=array()){
-	global $USER;
-	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec);
-		}
-	}
-	if(!isset($rec['_id']) || !isNum($rec['_id'])){return null;}
-	$rec['apikey']=userGetApikey($rec);
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$rtime=time();
-	$auth=encrypt("{$rec['_id']}:{$rtime}:{$rec['apikey']}",$cryptkey);
-	return base64_encode("{$rec['_id']}.{$auth}");
+	global $CONFIG;
+	$minutes=isset($CONFIG['session_timeout'])?(int)$CONFIG['session_timeout']:0;
+	return userTokenCreate($rec,'session',($minutes > 0?$minutes:10)*60);
 }
 //---------- begin function userDecodeTempAuthCode ----
 /**
 * @exclude  - this function is for internal use only and thus excluded from the manual
 */
 function userDecodeSessionAuthCode($authcode){
-	global $CONFIG;
-	//decode authcode to id.auth
-	$str=decodeBase64($authcode);
-	list($id,$auth)=array_pad(preg_split('/\./',$str,2),2,'');
-	if(!isNum($id)){
-		//$ok=commonLogMessage('user',"userDecodeSessionAuthCode Failed - id is not a number.");
-		$_REQUEST['_login_error']="userDecodeSessionAuthCode Failed - id";
-		return null;
-	}
-	//get user record with that id
-	$rec=getDBRecordById('_users',$id,1);
-	if(!isset($rec['_id'])){
-		//$ok=commonLogMessage('user',"userDecodeSessionAuthCode Failed - no rec.");
-		$_REQUEST['_login_error']="userDecodeSessionAuthCode Failed - no rec.";
-		return null;
-	}
-	//decode auth to username:ctime:apikey
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$str=decrypt($auth,$cryptkey);
-	list($rid,$ctime,$apikey)=preg_split('/\:/',$str,3);
-	if($rec['_id'] != $rid){
-		//$ok=commonLogMessage('user',"userDecodeSessionAuthCode Failed - id {$rid}.");
-		$_REQUEST['_login_error']="userDecodeSessionAuthCode Failed - id2";
-		return null;
-	}
-	//decode apikey
-	$info=userDecodeApikey($apikey,$rec);
-	//make sure username and $info['username'] match
-	if(!isset($info['username']) || $rec['username'] != $info['username']){
-		//$ok=commonLogMessage('user',"userDecodeSessionAuthCode Failed - user {$info['username']}.");
-		$_REQUEST['_login_error']="userDecodeSessionAuthCode Failed - user";
-		return null;
-	}
-	//make sure the atime is within the allowed time frame - 10 minutes
-	$minutes=isset($CONFIG['session_timeout'])?$CONFIG['session_timeout']:10;
-	$seconds=$minutes*60;
-	$elapsed=time()-$ctime;
-	if($elapsed > $seconds){
-		//$ok=commonLogMessage('user',"userDecodeSessionAuthCode Failed - time elapsed.");
-		$_REQUEST['_login_error']="userDecodeSessionAuthCode Failed - time";
-		return null;
-	}
-	return $rec;
+	return userTokenUser($authcode,'session');
 }
 /**
 * @exclude  - this function is for internal use only and thus excluded from the manual
@@ -1056,94 +847,22 @@ function userGetTimeout($type,$rec=array()){
 */
 function userGetCookieCode($rec=array()){
 	global $USER;
+	global $CONFIG;
 	if(!is_array($rec) && isNum($rec)){
-		if($rec==0 || $rec == $USER['_id']){
-			$rec=$USER;
-		}
-		else{
-			$rec=getDBRecordById('_users',$rec);
-		}
+		if($rec==0 || $rec == $USER['_id']){$rec=$USER;}
+		else{$rec=getDBRecordById('_users',$rec);}
 	}
 	if(!isset($rec['_id']) || !isNum($rec['_id'])){return null;}
-	$rec['apikey']=userGetApikey($rec);
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$ctime=time();
-	$auth=encrypt("{$rec['username']}:{$ctime}:{$rec['apikey']}",$cryptkey);
-	return base64_encode("{$rec['_id']}.{$auth}");
+	//login_timeout on the user or in config.xml, else one year. Each request renews it.
+	$timeout=isset($rec['login_timeout']) && strlen($rec['login_timeout'])?$rec['login_timeout']:(isset($CONFIG['login_timeout'])?$CONFIG['login_timeout']:'');
+	return userTokenCreate($rec,'cookie',userTokenSeconds($timeout,31536000));
 }
 //---------- begin function userDecodeTempAuthCode ----
 /**
 * @exclude  - this function is for internal use only and thus excluded from the manual
 */
 function userDecodeCookieCode($code){
-	global $CONFIG;
-	//decode authcode to id.auth
-	$str=decodeBase64($code);
-	list($id,$auth)=array_pad(preg_split('/\./',$str,2),2,'');
-	if(!isNum($id)){return null;}
-	//get user record with that id
-	$rec=getDBRecordById('_users',$id,1);
-	if(!isset($rec['_id'])){return null;}
-	//decode auth to username:ctime:apikey
-	$cryptkey=userGetUserCryptKey($rec['_id']);
-	$str=decrypt($auth,$cryptkey);
-	list($user,$ctime,$apikey)=preg_split('/\:/',$str,3);
-	if($rec['username'] != $user){return null;}
-	//decode apikey
-	$info=userDecodeApikey($apikey,$rec);
-	//make sure username and $info['username'] match
-	if(!isset($info['username']) || $user != $info['username']){
-		return null;
-	}
-	$login_timeout='';
-	//make sure the atime is within the allowed time frame (days) - check for login_timeout  (2 days,  1 minute, 5 min, 3 hours, 1 hrs)
-	if(isset($rec['login_timeout']) && strlen($rec['login_timeout'])){
-		$login_timeout=$rec['login_timeout'];
-	}
-	elseif(isset($CONFIG['login_timeout']) && isNum($CONFIG['login_timeout'])){
-		$login_timeout=$CONFIG['login_timeout'];
-	}
-	if(strlen($login_timeout)){
-		$parts=preg_split('/\ /',$login_timeout,2);
-		if(count($parts)==2){
-			switch(strtolower(trim($parts[1]))){
-				case 'year':
-				case 'years':
-					$days=(int)$parts[0]*365;
-					$seconds=$days*86400;
-				break;
-				case 'month':
-				case 'months':
-					$days=(int)$parts[0]*30;
-					$seconds=$days*86400;
-				break;
-				case 'day':
-				case 'days':
-					$days=(int)$parts[0];
-					$seconds=$days*86400;
-				break;
-				case 'hour':
-				case 'hours':
-					$hours=(int)$parts[0];
-					$seconds=$hours*3600;
-				break;
-				case 'minute':
-				case 'minutes':
-					$minutes=(int)$parts[0];
-					$seconds=$minutes*60;
-				break;
-				default:
-					$days=365;
-					$seconds=$days*86400;
-				break;
-			}
-		}
-		$elapsed=time()-$ctime;
-		if($elapsed > $seconds){
-			return null;
-		}
-	}
-	return $rec;
+	return userTokenUser($code,'cookie');
 }
 //---------- begin function userDecodeTempAuthCode ----
 /**

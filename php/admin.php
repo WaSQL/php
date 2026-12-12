@@ -70,7 +70,7 @@ $wtables=getWasqlTables();
 foreach($wtables as $wtable){
 	if(!isDBTable($wtable)){$ok=createWasqlTable($wtable);}
 }
-if(isset($_REQUEST['_pushfile'])){
+if(isset($_REQUEST['_pushfile']) && reqPushFileAllowed(decodeBase64($_REQUEST['_pushfile']))){
 	$ok=pushFile(decodeBase64($_REQUEST['_pushfile']));
 }
 //check for sync_source calls
@@ -668,7 +668,7 @@ $PAGE['_id']=0;
 $TEMPLATE['_id']=0;
 //$wasql_version=wasqlVersion();
 //process actions
-if(isset($_SERVER['CONTENT_TYPE']) && preg_match('/multipart/i',$_SERVER['CONTENT_TYPE']) && is_array($_FILES) && count($_FILES) > 0){
+if(isUser() && isset($_SERVER['CONTENT_TYPE']) && preg_match('/multipart/i',$_SERVER['CONTENT_TYPE']) && is_array($_FILES) && count($_FILES) > 0){
  	if(isset($_REQUEST['processFileUploads']) && $_REQUEST['processFileUploads']=='off'){}
  	else{processFileUploads();}
     }
@@ -1925,7 +1925,7 @@ ENDOFX;
             }
             echo buildTableTD(array("<b>PHP session_id</b>",session_id()),array('valign'=>'top'));
             echo '<tr><th colspan="2" class="w_primary">Authentication Methods</th></tr>'.PHP_EOL;
-            echo buildTableTD(array("<b>apikey</b> (use with username and _auth=1)",$USER['_auth']),array('valign'=>'top'));
+            echo buildTableTD(array("<b>apikey</b> (use with username and _auth=1)",$USER['apikey']),array('valign'=>'top'));
 			echo buildTableTD(array("<b>_auth</b>",$USER['_auth']),array('valign'=>'top'));
 			$minutes=isset($CONFIG['auth_timeout'])?$CONFIG['auth_timeout']:30;
 			$seconds=$minutes*60;

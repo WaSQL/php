@@ -1,4 +1,6 @@
 <?php
+include_once(dirname(__FILE__).'/usertoken.php');
+include_once(dirname(__FILE__).'/reqguard.php');
 //------------ getallheaders replacement for PHP-FPM ---------------------------------------
 /**
 * @exclude  - this function is excluded from the manual
@@ -1121,7 +1123,7 @@ function commonSearchFiltersForm($params=array()){
 			$export_params['-page_name']=$PAGE['name'];
 			$export_params['-page_template']=$PAGE['_template'];
 		}
-		$rtn .= '	<textarea name="_export_params_">'.base64_encode(json_encode($export_params,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)).'</textarea>'.PHP_EOL;
+		$rtn .= '	<textarea name="_export_params_">'.reqSign(base64_encode(json_encode($export_params,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE))).'</textarea>'.PHP_EOL;
 		$rtn .= '	<input type="hidden" name="_export_formname" value="'.$params['-formname'].'" >'.PHP_EOL;
 		$rtn .= '	<input type="hidden" name="filter_export" value="" >'.PHP_EOL;
 	}
@@ -8733,7 +8735,7 @@ function commonProcessDBListRecordsTags($htm){
 			$replace_str.=printValue($opts);
 		}
 		else{
-			$opts['_dblistrecords_params']=base64_encode(json_encode($json,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE));
+			$opts['_dblistrecords_params']=reqSign(base64_encode(json_encode($json,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)));
 			$replace_str.=dbListRecords($db,$opts);
 		}
 		$replace_str.='</div>'.PHP_EOL;
@@ -23507,6 +23509,12 @@ function processInlineFiles(){
     	if(isset($_REQUEST["{$key}_base64"])){
     		//$_REQUEST["{$key}_base64_debug"]['processInlineFiles']=1;
         	$path=isset($_REQUEST["{$key}_path"])?$_REQUEST["{$key}_path"]:"/files/{$key}";
+			if(commonUploadSafeRelPath($path)===false){
+				$_REQUEST["{$key}_error"]="processInlineFiles error: upload folder not allowed";
+				debugValue($_REQUEST["{$key}_error"]);
+				unset($_REQUEST["{$key}_base64"]);
+				continue;
+			}
         	$apath="{$_SERVER['DOCUMENT_ROOT']}/{$path}";
 			if(!is_dir($apath)){buildDir($apath);}
 			if(!is_dir($apath)){
@@ -23573,6 +23581,12 @@ function processInlineFiles(){
 				//remove spaces and [] from the name
 				$name=str_replace(' ','_',$name);
 				$name=str_replace('[]','',$name);
+				$name=commonUploadSafeName($name);
+				if(commonUploadDangerousName($name) || (!reqUserId() && commonUploadActiveName($name))){
+					$_REQUEST["{$key}_error"]="processInlineFiles error: file type not allowed: {$name}";
+					debugValue($_REQUEST["{$key}_error"]);
+					continue;
+				}
 				$apath=str_replace('//','/',$apath);
 				$path=str_replace('//','/',$path);
 				$apath=str_replace('[]','',$apath);
@@ -23580,8 +23594,11 @@ function processInlineFiles(){
 				$afile="{$apath}/{$name}";
 				$_REQUEST["{$key}_abspath"]=$afile;
 				//$_REQUEST["{$key}_base64_debug"]['afile']=$afile;
-				//remove the file if it exists already
-				if(is_file($afile)){unlink($afile);}
+				//remove the file if it exists already - a visitor who is not signed in gets a new name instead
+				if(is_file($afile)){
+					if(reqUserId()){unlink($afile);}
+					else{$afile=reqUnusedName($afile);$name=basename($afile);}
+				}
 				//save the file
 				file_put_contents($afile,$decoded);
 				if(is_file($afile) && filesize($afile) > 0){
@@ -23609,6 +23626,8 @@ function processActions(){
 	$action=strtoupper($_REQUEST['_action']);
 	global $USER;
 	global $CONFIG;
+	//who may do this is decided here, not by what the request says about itself
+	if(!reqActionAllowed($action)){return 0;}
 	switch($action){
 		case 'MULTI_UPDATE':
 			if(isset($_REQUEST['_auth_required']) && $_REQUEST['_auth_required']==1 && !isNum($USER['_id'])){
@@ -24430,7 +24449,7 @@ function processActions(){
 		    break;
 		case 'SESSION':
 			foreach($_REQUEST as $key=>$val){
-				if($key == '_action'){continue;}
+				if($key == '_action' || !reqSessionKeyAllowed($key,$val)){continue;}
 				$_SESSION[$key]=$val;
 	        	}
 	        break;
@@ -25208,7 +25227,7 @@ function processFileUploads($docroot=''){
 			}
 			//final file name: no directory part (X-Blob-Name, _rename and the client name are all request data)
 			$file['name']=commonUploadSafeName($file['name']);
-			if(commonUploadDangerousName($file['name'])){
+			if(commonUploadDangerousName($file['name']) || (!reqUserId() && commonUploadActiveName($file['name']))){
 				commonUploadRefuse($file,'File type not allowed: '.$file['name'].' (script, server-config or executable files cannot be uploaded)');
 				continue;
 			}
@@ -25315,6 +25334,20 @@ function processFileUploads($docroot=''){
             	continue;
             }
             @trigger_error("");
+            //a visitor who is not signed in may add files, never replace them
+            if(!reqUserId()){
+            	if(isset($_SERVER['HTTP_X_CHUNK_NUMBER'])){
+            		if(is_file(preg_replace('/\.chunk([0-9]+)$/','',$abspath))){
+            			commonUploadRefuse($file,'A file with that name already exists');
+            			continue;
+            		}
+            	}
+            	elseif(is_file($abspath)){
+            		$abspath=reqUnusedName($abspath);
+            		$file['name']=basename($abspath);
+            		$webpath=getFilePath($webpath).'/'.$file['name'];
+            	}
+            }
             $_REQUEST[$file['pname'].'_abspath']=$abspath;
             @move_uploaded_file($file['tmp_name'],$abspath);
             if(is_file($abspath)){

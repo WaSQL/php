@@ -1568,6 +1568,25 @@ ENDOFQUERY;
 	}
 	return $tables;
 }
+//---------- begin function sqliteGetDBFields ----------
+/**
+* @describe returns the field names of a table, sorted. Internal fields (leading underscore) are left out unless $allfields is true
+* @param table string - table name, with or without a schema prefix
+* @param allfields boolean - if true returns internal fields also - defaults to false
+* @return array
+* @usage $fields=sqliteGetDBFields('notes');
+*/
+function sqliteGetDBFields($table='',$allfields=0){
+	$finfo=sqliteGetDBFieldInfo($table);
+	if(!is_array($finfo)){return array();}
+	$fields=array();
+	foreach(array_keys($finfo) as $name){
+		if(!$allfields && preg_match('/^\_/',$name)){continue;}
+		$fields[]=$name;
+	}
+	sort($fields);
+	return $fields;
+}
 //---------- begin function sqliteGetDBFieldInfo ----------
 /**
 * @describe returns an array of field info. fieldname is the key, Each field returns name,type,scale, precision, length, num are
