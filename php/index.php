@@ -272,9 +272,8 @@ if(isset($_REQUEST['_pushfile'])){
 	if(isset($_REQUEST['_filename'])){$params['-filename']=decodeBase64($_REQUEST['_filename']);}
 	if(isset($_REQUEST['_ctype'])){$params['-ctype']=decodeBase64($_REQUEST['_ctype']);}
 	$afile=decodeBase64($_REQUEST['_pushfile']);
-	//for security purposes, only push file that are in document_root or the wasql path
-	$wasqlpath=getWasqlPath();
-	if(!stringContains($afile,$_SERVER['DOCUMENT_ROOT']) && !stringContains($afile,$wasqlpath)){
+	//for security purposes, only push files this user may have
+	if(!reqPushFileAllowed($afile,!empty($params['-destroy']))){
 		echo "Error: denied push request";
 		exit;
 	}
@@ -283,7 +282,13 @@ if(isset($_REQUEST['_pushfile'])){
 }
 //_dblistrecords
 if(isset($_REQUEST['_dblistrecords']) && $_REQUEST['_dblistrecords']==1 && isset($_REQUEST['_dblistrecords_params'])){
-	$params=json_decode(base64_decode($_REQUEST['_dblistrecords_params']),true);
+	//these options can hold any query, so only accept what this server signed
+	$signed=reqVerify($_REQUEST['_dblistrecords_params']);
+	if($signed===null){
+		echo 'This list has expired. Please reload the page.';
+		exit;
+	}
+	$params=json_decode(base64_decode($signed),true);
 	$opts=$params['opts'];
 	$db=$params['db'];
 	$json=array(
@@ -292,14 +297,20 @@ if(isset($_REQUEST['_dblistrecords']) && $_REQUEST['_dblistrecords']==1 && isset
 		'id'=>$params['id']
 	);
 	$opts['_dblistrecords']=1;
-	$opts['_dblistrecords_params']=base64_encode(json_encode($json));
+	$opts['_dblistrecords_params']=reqSign(base64_encode(json_encode($json)));
 	//echo $db.printValue($opts);exit;
 	echo dbListRecords($db,$opts);
 	exit;
 }
 //push export
 if(isset($_REQUEST['_pushexport']) && $_REQUEST['_pushexport']==1 && isset($_REQUEST['_pushparams'])){
-	$params=json_decode(base64_decode($_REQUEST['_pushparams']),true);
+	//these options can name functions to call, so only accept what this server signed
+	$signed=reqVerify($_REQUEST['_pushparams']);
+	if($signed===null){
+		echo 'This export has expired. Please reload the page.';
+		exit;
+	}
+	$params=json_decode(base64_decode($signed),true);
 	$params['-export_now']=1;
 	//load the page to get extra functions
 	if(isset($params['-page_name'])){
@@ -614,17 +625,17 @@ if(isAjax() && isUser()){
 	if(isset($_REQUEST['_fbupdate'])){
     	$str=decodeBase64($_REQUEST['_fbupdate']);
     	list($id,$email)=preg_split('/\:/',$str,2);
-    	$query="update _users set facebook_id='{$id}',facebook_email='{$email}' where _id={$USER['_id']}";
+    	$query="update _users set facebook_id='".databaseEscapeString($id)."',facebook_email='".databaseEscapeString($email)."' where _id={$USER['_id']}";
     	executeSQL($query);
-    	echo buildOnLoad("facebook_id='{$id}';facebook_email='{$email}';facebookLinked();");
+    	echo buildOnLoad("facebook_id='".addslashes($id)."';facebook_email='".addslashes($email)."';facebookLinked();");
     	exit;
 	}
 	elseif(isset($_REQUEST['_fblink'])){
     	$str=decodeBase64($_REQUEST['_fblink']);
     	list($id,$email)=preg_split('/\:/',$str,2);
-    	$query="update _users set facebook_id='{$id}',facebook_email='{$email}' where _id={$USER['_id']}";
+    	$query="update _users set facebook_id='".databaseEscapeString($id)."',facebook_email='".databaseEscapeString($email)."' where _id={$USER['_id']}";
     	executeSQL($query);
-    	echo buildOnLoad("facebook_id='{$id}';facebook_email='{$email}';facebookLinked();");
+    	echo buildOnLoad("facebook_id='".addslashes($id)."';facebook_email='".addslashes($email)."';facebookLinked();");
     	exit;
 	}
 	if(isset($_REQUEST['_wpass']) && isNum($_REQUEST['_wpass'])){
@@ -663,7 +674,7 @@ if(isAjax() && isset($_REQUEST['_redraw'])){
 	exit;
 }
 //execute SQL Preview
-if(isAjax() && (isset($_REQUEST['_sqlpreview_']) || isset($_REQUEST['_queryid_']))){
+if(isAjax() && isAdmin() && (isset($_REQUEST['_sqlpreview_']) || isset($_REQUEST['_queryid_']))){
 	if(isset($_REQUEST['_sqlpreview_'])){$cmd=trim($_REQUEST['_sqlpreview_']);}
 	elseif(isNum($_REQUEST['_queryid_'])){
 		$rec=getDBRecord(array('-table'=>"_queries",'_id'=>$_REQUEST['_queryid_']));
@@ -790,7 +801,7 @@ if(isset($_SERVER['CONTENT_TYPE']) && preg_match('/multipart/i',$_SERVER['CONTEN
 		//filemanager will have _dir and _menu
 		if(isset($_REQUEST['_dir']) && isset($_REQUEST['_menu'])){processFileUploads();}
 		//form submit will have _table and _action
-		elseif(isset($_REQUEST['_table']) && isset($_REQUEST['_action'])){processFileUploads();}
+		elseif(isset($_REQUEST['_table']) && isset($_REQUEST['_action']) && (isUser() || in_array(strtoupper($_REQUEST['_action']),array('ADD','FORMS')))){processFileUploads();}
 		//else{echo printValue($_REQUEST);exit;}
 	}
 }

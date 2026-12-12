@@ -31,9 +31,27 @@ So Firefox is driven through a **resident broker** (`node`, written to `temp/was
 
 `work on {site} [page] using {browser}` (e.g. "work on dexpdq using firefox") maps `{browser}` (chrome/firefox/edge, case-insensitive) straight onto `--browser={browser}` on the same command line — see `CLAUDE.md`'s trigger recognition for the exact phrasing this covers. Omit "using ..." to fall back to the precedence chain above.
 
-## Auto-read a site briefing: `{alias}.md`
+## Site briefing: `{alias}.md` (read it, create it, keep it current)
 
-On any "work on {alias} [page]" phrase, after running the startup command, check whether **`D:\wasql\{alias}.md`** exists (repo root, same folder as `workon.php`; `{alias}` exactly as typed, case-insensitive match is fine). If it does, **Read it in the same turn** — it's that site's standing briefing (e.g. `work on wired` → `wired.md`, `work on clickbooks` → `clickbooks.md`), and follow any "standing check" it defines. No need for the developer to say "read {alias}.md". The file is **in addition to** the normal startup, never instead of it: `{alias}` is still treated as a valid site/alias (resolved against `postedit.xml`, workon command run as usual). The `.md` is where the developer keeps extra site-specific notes, so when they say "save that about {alias}" (or you learn something durable about the site), append it to `{alias}.md` — create the file if it doesn't exist. If there is no such file, just continue normally; don't go looking for near-matches. Doesn't apply to `work on wasql` unless a `wasql.md` happens to exist (it's a plain file check like any other alias).
+Every site has a standing briefing so the next session does not start from zero. **The AI maintains it** without being asked.
+
+**On "work on {alias} [page]"**, after the startup command, look for **`D:\wasql\LOCAL\{alias}.md`** (git-ignored, where briefings live), then **`D:\wasql\{alias}.md`** (`{alias}` exactly as typed, case-insensitive match is fine; no near-matches). This is in addition to the normal startup, never instead of it: `{alias}` is still resolved against `postedit.xml`.
+
+- **It exists:** read it in the same turn and follow any "standing check" it defines. Update that file where it is.
+- **It is missing:** create `LOCAL\{alias}.md` in the same session, from what is already at hand (the `postedit.xml` entry and the mirror inventory that `workon` prints). Don't stop to research the whole site; fill it in as the work goes.
+
+**Keep it current as you go.** When you learn or change something a later session would need, write it down then, not at the end of the session:
+- what the site is and who it is for, its URLs (dev and live), the main pages and tables
+- decisions, preferences and "save that about {alias}" requests
+- gotchas and quirks, and anything that looked wrong but is intentional
+- where things stand: what is done, what is not deployed, what comes next
+
+**Keep it useful:**
+- Fix or remove entries that are no longer true instead of appending a contradiction.
+- Keep it short: a briefing, not a change log. Don't repeat what the page code or `git log` already shows.
+- Never put passwords, apikeys or tokens in it. Say where they are kept.
+
+`work on wasql` is the exception: read `wasql.md` if one exists, but don't create it. Framework knowledge belongs in `CLAUDE.md` and `wasql_reference.md`.
 
 ## Site coding standards
 

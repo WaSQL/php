@@ -78,7 +78,7 @@ Access also requires the user to be a **WaSQL admin** (`isAdmin()`). Standard us
 
 This token is unique per user and grants the same access level as your WaSQL login. Keep it secret — treat it like a password.
 
-**The token is tied to the user's `_users._id` in a specific database.** It decodes to `{_id}.{encrypted username:apikey}`, and `userDecodeAuthCode()` rejects it unless a `_users` record with that exact `_id` exists *and* its `username` matches. A token therefore stops working if the site's DB is replaced/reinstalled, if the `_users` row is deleted and re-added with a new id, or if the token was copied from a different WaSQL install. Regenerate it from the User Profile page of the install you are pointing at.
+**The token is tied to one user in one database.** It is a JWT signed with that install's secret (`php/usertoken.php`); it carries the `_users._id`, a hash of the database name and a value derived from the username and password, and never the password itself. It stops working when the username or password changes, when the signing secret changes (`auth_secret` in `config.xml`, or the `_authkey` table), or when it is used against a different database. Regenerate it from the User Profile page of the install you are pointing at.
 
 ---
 
@@ -133,6 +133,37 @@ To target a specific database by default, append its `db_id` to the URL:
 
 After saving, restart Claude Code. The `wamcp` tools will appear automatically.
 
+### Keeping the token in `dasql.ini` instead (recommended)
+
+A token pasted into `.claude.json` is a second copy to update whenever it changes. Claude Code can instead run `python/wamcp_headers.py` each time it connects, which reads `authkey` from `dasql/dasql.ini`.
+
+1. Give `dasql.ini` a section for the server wamcp runs on:
+
+```ini
+[localhost]
+base_url=http://localhost
+authkey=YOUR_AUTH_TOKEN_HERE
+```
+
+2. Use `headersHelper` in place of `headers`, with the full path to your WaSQL folder (`python3` on Linux and macOS):
+
+```json
+"wamcp": {
+  "type": "http",
+  "url": "http://localhost/php/admin.php?_menu=wamcp",
+  "headersHelper": "python /path/to/wasql/python/wamcp_headers.py"
+}
+```
+
+Or add it from a shell:
+
+```bash
+claude mcp remove wamcp -s user
+claude mcp add-json -s user wamcp '{"type":"http","url":"http://localhost/php/admin.php?_menu=wamcp","headersHelper":"python /path/to/wasql/python/wamcp_headers.py"}'
+```
+
+The script uses a section whose `base_url` is on the same host as `url`, preferring the one named for the host (`[localhost]`). If several have different tokens and none is named that way, add a section name after the script path. It never sends a token to another host. After changing the token, reconnect from `/mcp` or restart: wamcp answers a bad token with HTTP 200, so Claude Code does not retry by itself.
+
 ---
 
 ## Setup: Cursor / Windsurf / Zed / Continue
@@ -182,4 +213,4 @@ The server responds to `initialize`, `tools/list`, and `tools/call` in standard 
 - All databases are exposed by default; set `wamcp="false"` on any database you want to hide from WaMCP.
 - The `query` tool only permits read-only statements (SELECT, SHOW, EXPLAIN, DESCRIBE, WITH) — write operations are rejected. The one exception is `addpage`, a narrow, purpose-built insert into `_pages` (name + template_id + permalink only, via the framework's own record-add path) — it cannot run arbitrary SQL.
 - For production, run WaSQL behind HTTPS so the auth token is not transmitted in plaintext.
-- Each user has their own token. Revoke access by **disabling the account** (`active=0`) or removing the `_users` record — the bootstrap refuses an inactive user. Note that changing the password does **not** invalidate an existing token: `userDecodeAuthCode()` validates the `_id`/`username` pair, and the password embedded in the token is decoded but never compared.
+- Each user has their own token. It does not expire. Revoke it by **changing that user's password**, disabling the account (`active=0`) or removing the `_users` record. To cancel everyone's tokens, change `auth_secret` or delete the row in `_authkey`.

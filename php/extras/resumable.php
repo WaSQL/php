@@ -9,6 +9,12 @@ $progpath=dirname(__FILE__);
 $phpdir=realpath(preg_replace('/extras$/i','',$progpath));
 $temp=realpath("{$phpdir}/temp");
 $temp_logfile="{$temp}/resumable.log";
+include_once("{$phpdir}/common.php");
+//Everything below comes from the request and ends up in a file path, and the folder is deleted
+//recursively when the last chunk arrives, so check all of it before touching the disk
+if($temp===false){resumableRefuse(500,'no temp folder');}
+if($_SERVER['REQUEST_METHOD']==='GET'){resumableValidate($_GET);}
+elseif(!empty($_FILES)){resumableValidate($_POST);}
 //echo $temp_logfile;
 //keep log file to 1MB in size or smaller
 if(is_file($temp_logfile) && filesize($temp_logfile) > 1048576){
@@ -62,7 +68,6 @@ if (!empty($_FILES)) foreach ($_FILES as $file) {
 		resumableLog("Success (move_uploaded_file) chunk {$_POST['resumableChunkNumber']} for file {$_POST['resumableFilename']} to {$dest_file} ");
 		if(isset($_SERVER['HTTP_HOST'])){
 			global $CONFIG;
-			include_once("{$phpdir}/common.php");
 			include_once("{$phpdir}/config.php");
 			include_once("{$phpdir}/database.php");
 			if(!isDBTable('resumable')){
@@ -99,6 +104,38 @@ if (!empty($_FILES)) foreach ($_FILES as $file) {
 }
 
 /**
+ * stop the request - resumable.js treats 400 and 415 as permanent errors
+ */
+function resumableRefuse($code,$reason) {
+	resumableLog("refused: {$reason}");
+	http_response_code($code);
+	exit;
+}
+/**
+ * refuse anything that could leave the temp folder, delete something else in it, or create a file a server might run
+ * @param array $params - $_GET or $_POST
+ */
+function resumableValidate($params) {
+	global $temp;
+	$identifier=isset($params['resumableIdentifier'])?$params['resumableIdentifier']:'';
+	$name=isset($params['resumableFilename'])?$params['resumableFilename']:'';
+	if(!is_string($identifier) || !preg_match('/^[A-Za-z0-9_\-]+$/D',$identifier)){resumableRefuse(400,'identifier');}
+	if(!is_string($name) || !strlen($name) || commonUploadSafeName($name)!==$name){resumableRefuse(400,'filename');}
+	if(commonUploadDangerousName($name) || commonUploadActiveName($name)){resumableRefuse(415,'file type not allowed');}
+	foreach(array('resumableChunkNumber','resumableTotalChunks','resumableTotalSize','resumableChunkSize') as $key){
+		if(isset($params[$key]) && !(is_string($params[$key]) && preg_match('/^[0-9]{1,15}$/D',$params[$key]))){resumableRefuse(400,$key);}
+	}
+	if(isset($params['resumableTotalChunks']) && (int)$params['resumableTotalChunks'] > 100000){resumableRefuse(400,'too many chunks');}
+	//an existing folder is only ours if it holds nothing but chunks - it gets deleted when the upload completes
+	$dir="{$temp}/{$identifier}";
+	if(is_dir($dir)){
+		foreach(scandir($dir) as $file){
+			if($file!='.' && $file!='..' && !preg_match('/\.part[0-9]+$/',$file)){resumableRefuse(400,'identifier in use');}
+		}
+	}
+	if($_SERVER['REQUEST_METHOD']!=='GET' && file_exists("{$temp}/{$name}")){resumableRefuse(415,'a file with that name already exists');}
+}
+/**
  *
  * Check if all the parts exist, and
  * gather all the parts of the file together
@@ -109,19 +146,19 @@ if (!empty($_FILES)) foreach ($_FILES as $file) {
  */
 function createFileFromChunks($temp_dir, $fileName, $chunkSize, $totalSize,$total_files) {
 	global $temp;
-    // count all the parts of this file
+    // every numbered part must be here. Sizes of . and .. are not zero everywhere, so only count parts
     $total_files_on_server_size = 0;
-    $temp_total = 0;
-    foreach(scandir($temp_dir) as $file) {
-        $temp_total = $total_files_on_server_size;
-        $tempfilesize = filesize($temp_dir.'/'.$file);
-        $total_files_on_server_size = $temp_total + $tempfilesize;
+    if((int)$total_files < 1){return false;}
+    for ($i=1; $i<=$total_files; $i++) {
+        $part="{$temp_dir}/{$fileName}.part{$i}";
+        if(!is_file($part)){return false;}
+        $total_files_on_server_size += filesize($part);
     }
-    // check that all the parts are present
-    // If the Size of all the chunks on the server is equal to the size of the file uploaded.
+    // and their combined size must match the size of the file uploaded
     if ($total_files_on_server_size >= $totalSize) {
     // create the final destination file
-        if (($fp = fopen("{$temp}/{$fileName}", 'w')) !== false) {
+        //x: create only, never replace
+        if (($fp = @fopen("{$temp}/{$fileName}", 'x')) !== false) {
             for ($i=1; $i<=$total_files; $i++) {
                 fwrite($fp, file_get_contents($temp_dir.'/'.$fileName.'.part'.$i));
                 resumableLog('writing chunk '.$i);

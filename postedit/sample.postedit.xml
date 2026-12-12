@@ -12,6 +12,9 @@
 			alias - alias name to call the directory files go into
 			username - username on this
 			apikey - apikey of username
+			insecure - "1" uses http instead of https. The apikey then crosses the network unprotected
+			skipsslcheck - "1" accepts an https certificate that does not check out (self-signed, expired, wrong name).
+						Anyone between you and the server can then read the apikey, so prefer fixing the certificate
 			tables - defaults to getting _models, _pages, _tables
 			spokenname - optional; how the project is spoken in sound mode="speak" (defaults to the alias, e.g. spokenname="dex p d q")
 			groupby - name,field, type, or extension.  Groups files by file name, field(body,controller,functions,js,css), type(models, views, controllers), or extension (html,php,js,css)
