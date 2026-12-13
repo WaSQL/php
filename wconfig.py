@@ -22,7 +22,7 @@ import string
 import sys
 import xml.etree.ElementTree as ET
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 
 HELP_EPILOG = """
 commands:
@@ -49,6 +49,8 @@ commands:
 
   --init_auth_secret               add a random auth_secret to each database your hosts use: on the
                                    <database> tag, or on the <host> when it has none. Existing are kept.
+  --rotate_auth_secret             replace EVERY auth_secret with a new one, and add any that are
+                                   missing. All sign-ins, apikeys and tokens stop working.
 
 --fields a,b,c picks any attribute names. For databases type=dbtype and host=dbhost;
 host fields fall back to the host's database tag.
@@ -525,9 +527,10 @@ def db_key(d):
     return (dbtype, host, name)
 
 
-def cmd_init_auth(els):
+def cmd_init_auth(els, rotate=False):
     """Give every database a host signs in against an auth_secret: on its <database> tag when the host
-    uses one, else on the <host>. Never replaces a usable one, never prints one."""
+    uses one, else on the <host>. With rotate, every auth_secret already in the file is replaced too;
+    without it a usable one is never touched. Never prints one."""
     hosts, tags = {}, {}
     for e in els:
         if e['kind'] == 'host' and e['name'] and e['name'].lower() not in hosts:
@@ -561,6 +564,19 @@ def cmd_init_auth(els):
         tagged.update({k.lower(): v for k, v in attr_dict(tag).items()})
         return tag if db_key(tagged) == key else hosts[name]
 
+    edits = {}
+    if rotate:
+        # one new secret per old value, so tags that shared one (same database, allhost) still do
+        fresh = {}
+        for e in els:
+            own = own_attr(e)
+            if own is None or not e['attrs'][own][1]:
+                continue  # an empty one counts as short and is filled in below
+            a = e['attrs'][own]
+            secret = fresh.setdefault(a[1], make_secret())
+            e['attrs'][own] = (a[0], secret) + a[2:]
+            edits[e['start']] = (e, own, secret, 'replaced')
+
     groups, nodb = {}, []
     for name in sorted(hosts, key=depth):  # sameas targets first, so their users inherit
         key = db_key(resolved(els, name)[0])
@@ -572,7 +588,7 @@ def cmd_init_auth(els):
     # decide from the file as it is now, before anything is added
     existing = {key: sorted({current(n) for n in names if len(current(n)) >= SECRET_MIN})
                 for key, names in groups.items()}
-    edits, conflicts = {}, []
+    conflicts = []
     for key, names in groups.items():
         if len(existing[key]) > 1:
             conflicts.append((key, [hosts[n]['name'] for n in names]))
@@ -585,7 +601,7 @@ def cmd_init_auth(els):
             if e['start'] in edits:
                 continue
             own = own_attr(e)
-            edits[e['start']] = (e, own, secret, key)
+            edits[e['start']] = (e, own, secret, 'added' if own is None else 'replaced short')
             # record it in memory so hosts that inherit from this tag see it
             if own is None:
                 e['attrs'] = e['attrs'] + [('auth_secret', secret, None, None, None, None)]
@@ -594,27 +610,30 @@ def cmd_init_auth(els):
                 e['attrs'][own] = (a[0], secret) + a[2:]
 
     for key, names in conflicts:
-        print('WARNING: hosts on database %s already have different secrets, left alone: %s' % (key[2], ', '.join(names)))
+        print('WARNING: hosts on database %s %s: %s' % (key[2], 'still differ from each other' if rotate
+              else 'already have different secrets, left alone', ', '.join(names)))
     if nodb:
         print('skipped, no database: %s' % ', '.join(nodb))
     if not edits:
-        print('nothing to add')
+        print('nothing to %s' % ('rotate or add' if rotate else 'add'))
         return
     path = next(iter(edits.values()))[0]['file']
     text = read(path)
     # from the end of the file backwards, so earlier positions stay valid
     for start in sorted(edits, reverse=True):
-        e, own, secret, key = edits[start]
+        e, own, secret, what = edits[start]
         if own is None:
             text = add_attr(text, dict(e, attrs=[a for a in e['attrs'] if a[4] is not None]), 'auth_secret', secret)
         else:
             a = e['attrs'][own]
             text = text[:a[2]] + esc(secret) + text[a[3]:]
     for start in sorted(edits):
-        e, own, secret, key = edits[start]
-        print('  %s %s: %s auth_secret  [database %s]' % (e['kind'], e['name'], 'added' if own is None else 'replaced short', key[2]))
-    print('%d tag(s) updated, %d database(s)' % (len(edits), len({x[3] for x in edits.values()})))
+        e, own, secret, what = edits[start]
+        print('  %s %s: %s auth_secret' % (e['kind'], e['name'], what))
+    print('%d tag(s) updated' % len(edits))
     save(path, text)
+    if rotate:
+        print('Everyone must sign in again, and apikeys and tokens issued before this no longer work.')
 
 
 # ---------------------------------------------------------------- main
@@ -634,14 +653,16 @@ def main():
     ap.add_argument('--name', help='checkhosts/checkdbs: check just this host/database')
     ap.add_argument('--timeout', type=float, default=3.0, help='checkhosts/checkdbs: seconds per lookup/connect (default 3)')
     ap.add_argument('--init_auth_secret', action='store_true', help='add a random auth_secret to each database your hosts sign in against')
+    ap.add_argument('--rotate_auth_secret', action='store_true', help='replace every auth_secret and add any missing; cancels all sign-ins, apikeys and tokens')
     ap.add_argument('cmd', nargs='?', help='command (see list below)')
     ap.add_argument('rest', nargs='*', help=argparse.SUPPRESS)
     args = ap.parse_args()
-    if args.init_auth_secret:
+    if args.init_auth_secret or args.rotate_auth_secret:
+        flag = '--rotate_auth_secret' if args.rotate_auth_secret else '--init_auth_secret'
         if args.cmd:
-            die('--init_auth_secret takes no command')
+            die('%s takes no command' % flag)
         BACKUP = not args.no_backup
-        cmd_init_auth(load_all(find_config(args.config)))
+        cmd_init_auth(load_all(find_config(args.config)), args.rotate_auth_secret)
         return
     if not args.cmd or args.cmd.lower() == 'help':
         ap.print_help()
