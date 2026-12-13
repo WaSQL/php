@@ -15,12 +15,14 @@ import datetime
 import html
 import os
 import re
+import secrets
 import shutil
 import socket
+import string
 import sys
 import xml.etree.ElementTree as ET
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 
 HELP_EPILOG = """
 commands:
@@ -45,6 +47,9 @@ commands:
   rm  host|database|gitrepo NAME        remove the whole tag
   validate                         check every config file is well-formed XML
 
+  --init_auth_secret               add a random auth_secret to each database your hosts use: on the
+                                   <database> tag, or on the <host> when it has none. Existing are kept.
+
 --fields a,b,c picks any attribute names. For databases type=dbtype and host=dbhost;
 host fields fall back to the host's database tag.
 
@@ -64,6 +69,11 @@ MYSQL_TYPES = ('mysql', 'mysqli')
 DEFAULT_PORTS = {'mysql': 3306, 'mysqli': 3306, 'postgres': 5432, 'mssql': 1433, 'oracle': 1521,
                  'hana': 30015, 'firebird': 3050, 'ctree': 6597}
 FILE_TYPES = ('sqlite', 'duckdb', 'msaccess', 'msexcel', 'mscsv')
+# auth_secret characters: none need escaping in XML or are special to a shell in mid-word
+SECRET_SPECIALS = '-_.~+=@#:'
+SECRET_ALPHABET = string.ascii_letters + string.digits + SECRET_SPECIALS
+SECRET_LENGTH = 48
+SECRET_MIN = 32  # php/usertoken.php ignores anything shorter
 FORMAT = 'table'
 BACKUP = True
 
@@ -235,8 +245,7 @@ def resolved(els, name):
         for k, v in attrs.items():
             d[k.lower()] = v
             src[k.lower()] = label
-    for e in get(els, 'allhost', ''):
-        layer(attr_dict(e), 'allhost')
+    allhosts = get(els, 'allhost', '')
     byname = {e['name'].lower(): e for e in els if e['kind'] == 'host'}
     dbs = {e['name'].lower(): attr_dict(e) for e in els if e['kind'] == 'database'}
 
@@ -246,6 +255,8 @@ def resolved(els, name):
         if dbn in dbs:
             layer({k: v for k, v in dbs[dbn].items() if k.lower() != 'name'}, 'database:' + dbn)
         layer(a, label)
+    for e in allhosts:
+        host_layer(e, 'allhost')
     h = byname.get(name.lower())
     if not h:
         die('host "%s" not found' % name)
@@ -402,6 +413,22 @@ def save(path, new_text):
     print('saved %s%s' % (path, '  (backup: %s)' % os.path.basename(bak) if BACKUP else ''))
 
 
+def add_attr(text, e, attr, value):
+    """Return text with a new attribute appended to the element's tag."""
+    eol = eol_of(text)
+    last = e['attrs'][-1] if e['attrs'] else None
+    sep = ' '
+    if last:
+        before = text[:last[4]]
+        ws = re.search(r'[ \t]*$', before).group(0)
+        if before[:len(before) - len(ws)].endswith(('\n', '\r')):
+            sep = eol + ws  # multi-line tag: match the attribute indentation
+        pos = last[5]
+    else:
+        pos = len(text[:e['close_pos']].rstrip())
+    return text[:pos] + '%s%s="%s"' % (sep, attr, esc(value)) + text[pos:]
+
+
 def cmd_set(els, kind, name, attr, value):
     e = need(els, kind, name)
     text = read(e['file'])
@@ -413,19 +440,7 @@ def cmd_set(els, kind, name, attr, value):
         text = text[:existing[2]] + esc(value) + text[existing[3]:]
         print('%s %s: %s  %s -> %s' % (kind, e['name'] or '', existing[0], existing[1], value))
     else:
-        eol = eol_of(text)
-        last = e['attrs'][-1] if e['attrs'] else None
-        sep = ' '
-        if last:
-            before = text[:last[4]]
-            ws = re.search(r'[ \t]*$', before).group(0)
-            if before[:len(before) - len(ws)].endswith(('\n', '\r')):
-                sep = eol + ws  # multi-line tag: match the attribute indentation
-            pos = last[5]
-        else:
-            head = text[:e['close_pos']]
-            pos = len(head.rstrip())
-        text = text[:pos] + '%s%s="%s"' % (sep, attr, esc(value)) + text[pos:]
+        text = add_attr(text, e, attr, value)
         print('%s %s: added %s = %s' % (kind, e['name'] or '', attr, value))
     save(e['file'], text)
 
@@ -489,6 +504,119 @@ def cmd_rm(els, kind, name):
     save(e['file'], text)
 
 
+# ---------------------------------------------------------------- auth secrets
+def make_secret():
+    """A random secret that starts with a letter or digit and holds at least one special character."""
+    while True:
+        value = ''.join(secrets.choice(SECRET_ALPHABET) for _ in range(SECRET_LENGTH))
+        if value[0].isalnum() and any(c in SECRET_SPECIALS for c in value):
+            return value
+
+
+def db_key(d):
+    """What identifies the database a resolved host uses, or None when it has none."""
+    name = d.get('dbname', '').strip().lower()
+    if not name:
+        return None
+    dbtype = d.get('dbtype', '').strip().lower()
+    dbtype = 'mysql' if dbtype == 'mysqli' else dbtype
+    host = d.get('dbhost', '').strip().lower()
+    host = 'localhost' if host in ('127.0.0.1', '::1') else host
+    return (dbtype, host, name)
+
+
+def cmd_init_auth(els):
+    """Give every database a host signs in against an auth_secret: on its <database> tag when the host
+    uses one, else on the <host>. Never replaces a usable one, never prints one."""
+    hosts, tags = {}, {}
+    for e in els:
+        if e['kind'] == 'host' and e['name'] and e['name'].lower() not in hosts:
+            hosts[e['name'].lower()] = e
+        elif e['kind'] == 'database':
+            tags[e['name'].lower()] = e  # php keeps the last definition
+    allhost = {k.lower(): v for e in get(els, 'allhost', '') for k, v in attr_dict(e).items()}
+
+    def depth(name):
+        """How many sameas steps a host is from one that stands alone."""
+        seen = set()
+        while name in hosts and name not in seen:
+            seen.add(name)
+            name = attr_dict(hosts[name]).get('sameas', '').lower()
+        return len(seen)
+
+    def current(name):
+        return resolved(els, name)[0].get('auth_secret', '')
+
+    def own_attr(e):
+        return next((i for i, a in enumerate(e['attrs']) if a[0].lower() == 'auth_secret'), None)
+
+    def target(name, key):
+        """The tag to write for this host: its database tag, unless the host has its own auth_secret
+        or connects somewhere other than what that tag says."""
+        d = resolved(els, name)[0]
+        tag = tags.get(d.get('database', '').lower())
+        if tag is None or own_attr(hosts[name]) is not None:
+            return hosts[name]
+        tagged = dict(allhost)
+        tagged.update({k.lower(): v for k, v in attr_dict(tag).items()})
+        return tag if db_key(tagged) == key else hosts[name]
+
+    groups, nodb = {}, []
+    for name in sorted(hosts, key=depth):  # sameas targets first, so their users inherit
+        key = db_key(resolved(els, name)[0])
+        if key:
+            groups.setdefault(key, []).append(name)
+        else:
+            nodb.append(hosts[name]['name'])
+
+    # decide from the file as it is now, before anything is added
+    existing = {key: sorted({current(n) for n in names if len(current(n)) >= SECRET_MIN})
+                for key, names in groups.items()}
+    edits, conflicts = {}, []
+    for key, names in groups.items():
+        if len(existing[key]) > 1:
+            conflicts.append((key, [hosts[n]['name'] for n in names]))
+            continue
+        secret = existing[key][0] if existing[key] else make_secret()
+        for n in names:
+            if current(n) == secret:
+                continue
+            e = target(n, key)
+            if e['start'] in edits:
+                continue
+            own = own_attr(e)
+            edits[e['start']] = (e, own, secret, key)
+            # record it in memory so hosts that inherit from this tag see it
+            if own is None:
+                e['attrs'] = e['attrs'] + [('auth_secret', secret, None, None, None, None)]
+            else:
+                a = e['attrs'][own]
+                e['attrs'][own] = (a[0], secret) + a[2:]
+
+    for key, names in conflicts:
+        print('WARNING: hosts on database %s already have different secrets, left alone: %s' % (key[2], ', '.join(names)))
+    if nodb:
+        print('skipped, no database: %s' % ', '.join(nodb))
+    if not edits:
+        print('nothing to add')
+        return
+    path = next(iter(edits.values()))[0]['file']
+    text = read(path)
+    # from the end of the file backwards, so earlier positions stay valid
+    for start in sorted(edits, reverse=True):
+        e, own, secret, key = edits[start]
+        if own is None:
+            text = add_attr(text, dict(e, attrs=[a for a in e['attrs'] if a[4] is not None]), 'auth_secret', secret)
+        else:
+            a = e['attrs'][own]
+            text = text[:a[2]] + esc(secret) + text[a[3]:]
+    for start in sorted(edits):
+        e, own, secret, key = edits[start]
+        print('  %s %s: %s auth_secret  [database %s]' % (e['kind'], e['name'], 'added' if own is None else 'replaced short', key[2]))
+    print('%d tag(s) updated, %d database(s)' % (len(edits), len({x[3] for x in edits.values()})))
+    save(path, text)
+
+
 # ---------------------------------------------------------------- main
 def main():
     global FORMAT, BACKUP
@@ -505,9 +633,16 @@ def main():
     ap.add_argument('--fields', help='list: comma-separated attribute names to output')
     ap.add_argument('--name', help='checkhosts/checkdbs: check just this host/database')
     ap.add_argument('--timeout', type=float, default=3.0, help='checkhosts/checkdbs: seconds per lookup/connect (default 3)')
+    ap.add_argument('--init_auth_secret', action='store_true', help='add a random auth_secret to each database your hosts sign in against')
     ap.add_argument('cmd', nargs='?', help='command (see list below)')
     ap.add_argument('rest', nargs='*', help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.init_auth_secret:
+        if args.cmd:
+            die('--init_auth_secret takes no command')
+        BACKUP = not args.no_backup
+        cmd_init_auth(load_all(find_config(args.config)))
+        return
     if not args.cmd or args.cmd.lower() == 'help':
         ap.print_help()
         return

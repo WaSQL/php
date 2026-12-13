@@ -37,6 +37,7 @@ The file managed is `config.xml` — `--config PATH`, else `./config.xml`, else 
 | `add database NAME [ATTR=VALUE …]` | new `<database>` |
 | `rm host\|database\|gitrepo NAME` | remove the whole tag (`<allhost>` is refused) |
 | `validate` | is `config.xml` well-formed XML? |
+| `--init_auth_secret` | add a random `auth_secret` to each database your hosts use (see below) |
 
 For `allhost` there is no name, so the command is `set allhost ATTR VALUE` / `unset allhost ATTR` (the tool inserts the empty name internally).
 
@@ -45,6 +46,20 @@ For `allhost` there is no name, so the command is `set allhost ATTR VALUE` / `un
 
 ### Exit codes
 `checkhosts`/`checkdbs` exit **1 if anything fails**, 0 if all pass — usable from cron/CI. Errors (unknown name, bad XML) print `ERROR: …` to stderr and exit 1.
+
+## `--init_auth_secret`
+`auth_secret` signs sign-in tokens (`php/usertoken.php`). Run this once per server, **before** issuing new tokens or apikeys, because a new secret cancels the old ones.
+
+```
+python wconfig.py --init_auth_secret
+```
+
+- **Where it goes.** On the `<database>` tag when a host says `database="..."`, so every host using that tag gets it. On the `<host>` when the connection is written on the host itself. Database tags no host uses are left alone.
+- **One secret per database.** Hosts whose resolved `dbtype`, `dbhost` and `dbname` match get the same one, so sign-ins and cron calls work across them. `sameas` hosts inherit it.
+- **Don't set it in both places.** PHP lets whichever comes later in the host tag win, so a host's `auth_secret` written before its `database=` is overwritten by the database's.
+- **Existing secrets are kept.** One under 32 characters is replaced, since PHP ignores it. If hosts on one database already differ, they are reported and left alone.
+- Secrets are never printed. Hosts with no database are skipped. Safe to re-run after adding a host or database.
+- A secret set on `<allhost>` already covers every host, so nothing is added.
 
 ## Examples
 ```
