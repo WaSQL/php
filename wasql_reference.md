@@ -550,6 +550,8 @@ A field (or any wrapping element) can react to *other* fields' current values. P
 | `data-blankif` | inputs inside are blanked (value stashed in `data-blankx`, restored when false) |
 | `data-classif="cls:condition"` | toggles CSS class `cls` (first `:`-segment is the class, the rest is the condition) |
 
+**Keeping a grid/flex layout:** a shown element gets `style.display='initial'` (= `inline`), which flattens a grid or flex box. Add `data-display="grid"` (or `flex`) next to `data-displayif`/`data-hideif` so that value is restored instead.
+
 **Condition grammar** (`wacss.formIsIfTrue`):
 - `field` — bare name, true when that control has a **non-empty value** (a "0" counts as present — it has length).
 - `field:value` — true when the control's value **==** `value`.
