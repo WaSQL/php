@@ -38,6 +38,7 @@ The file managed is `config.xml` — `--config PATH`, else `./config.xml`, else 
 | `rm host\|database\|gitrepo NAME` | remove the whole tag (`<allhost>` is refused) |
 | `validate` | is `config.xml` well-formed XML? |
 | `--init_auth_secret` | add a random `auth_secret` to each database your hosts use (see below) |
+| `--rotate_auth_secret` | replace every `auth_secret` and add any missing (see below) |
 
 For `allhost` there is no name, so the command is `set allhost ATTR VALUE` / `unset allhost ATTR` (the tool inserts the empty name internally).
 
@@ -60,6 +61,19 @@ python wconfig.py --init_auth_secret
 - **Existing secrets are kept.** One under 32 characters is replaced, since PHP ignores it. If hosts on one database already differ, they are reported and left alone.
 - Secrets are never printed. Hosts with no database are skipped. Safe to re-run after adding a host or database.
 - A secret set on `<allhost>` already covers every host, so nothing is added.
+
+## `--rotate_auth_secret`
+Use this when a secret or a `config.xml` copy may have leaked.
+
+```
+python wconfig.py --rotate_auth_secret
+```
+
+- **Replaces every `auth_secret`** in the file, including on `<allhost>` and on tags no host uses, then adds any that are missing by the rules above.
+- **Sharing is preserved.** Tags that had the same secret get the same new one. Hosts on one database that already differed still differ, and are reported.
+- **Everything signed with the old secrets stops working.** Everyone signs in again, and apikeys and tokens have to be reissued (`dasql.ini`, `postedit.xml`, wamcp, scripts).
+- Secrets are per server. A host that exists on two servers gets a different secret on each.
+- The `config.xml.bak-*` it writes still holds the old secrets and your database passwords, so move or delete it.
 
 ## Examples
 ```
