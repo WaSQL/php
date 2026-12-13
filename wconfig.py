@@ -22,7 +22,7 @@ import string
 import sys
 import xml.etree.ElementTree as ET
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 
 HELP_EPILOG = """
 commands:
@@ -51,6 +51,8 @@ commands:
                                    <database> tag, or on the <host> when it has none. Existing are kept.
   --rotate_auth_secret             replace EVERY auth_secret with a new one, and add any that are
                                    missing. All sign-ins, apikeys and tokens stop working.
+  Add a HOST after either flag (or use --name HOST) to do only the database that host uses.
+  Hosts sharing that database get the same secret; <allhost> and other databases are not edited.
 
 --fields a,b,c picks any attribute names. For databases type=dbtype and host=dbhost;
 host fields fall back to the host's database tag.
@@ -61,6 +63,7 @@ examples:
   wconfig.py show host localhost2 --resolved
   wconfig.py checkdbs --name spdq_dev
   wconfig.py set database spdq_dev dbport 5433
+  wconfig.py --init_auth_secret example.com
 """
 
 KINDS = ('database', 'host', 'allhost', 'gitrepo')
@@ -527,10 +530,11 @@ def db_key(d):
     return (dbtype, host, name)
 
 
-def cmd_init_auth(els, rotate=False):
+def cmd_init_auth(els, rotate=False, only=None):
     """Give every database a host signs in against an auth_secret: on its <database> tag when the host
     uses one, else on the <host>. With rotate, every auth_secret already in the file is replaced too;
-    without it a usable one is never touched. Never prints one."""
+    without it a usable one is never touched. With only (a host name), just the database that host
+    uses is done. Never prints one."""
     hosts, tags = {}, {}
     for e in els:
         if e['kind'] == 'host' and e['name'] and e['name'].lower() not in hosts:
@@ -553,19 +557,31 @@ def cmd_init_auth(els, rotate=False):
     def own_attr(e):
         return next((i for i, a in enumerate(e['attrs']) if a[0].lower() == 'auth_secret'), None)
 
+    if only and only.lower() not in hosts:
+        die('host "%s" not found' % only)
+    only_key = db_key(resolved(els, only)[0]) if only else None
+    if only and not only_key:
+        die('host "%s" has no database' % only)
+    before = {n: current(n) for n in hosts}
+
+    def shared(tag):
+        """True when a host on some other database also reads this <database> tag."""
+        return any(d.get('database', '').lower() == tag['name'].lower() and db_key(d) != only_key
+                   for d in (resolved(els, n)[0] for n in hosts))
+
     def target(name, key):
         """The tag to write for this host: its database tag, unless the host has its own auth_secret
         or connects somewhere other than what that tag says."""
         d = resolved(els, name)[0]
         tag = tags.get(d.get('database', '').lower())
-        if tag is None or own_attr(hosts[name]) is not None:
+        if tag is None or own_attr(hosts[name]) is not None or (only and shared(tag)):
             return hosts[name]
         tagged = dict(allhost)
         tagged.update({k.lower(): v for k, v in attr_dict(tag).items()})
         return tag if db_key(tagged) == key else hosts[name]
 
     edits = {}
-    if rotate:
+    if rotate and not only:
         # one new secret per old value, so tags that shared one (same database, allhost) still do
         fresh = {}
         for e in els:
@@ -580,13 +596,17 @@ def cmd_init_auth(els, rotate=False):
     groups, nodb = {}, []
     for name in sorted(hosts, key=depth):  # sameas targets first, so their users inherit
         key = db_key(resolved(els, name)[0])
+        if only and key != only_key:
+            continue
         if key:
             groups.setdefault(key, []).append(name)
         else:
             nodb.append(hosts[name]['name'])
 
     # decide from the file as it is now, before anything is added
-    existing = {key: sorted({current(n) for n in names if len(current(n)) >= SECRET_MIN})
+    # (rotating one host ignores what is there, so its database gets a new one)
+    existing = {key: [] if rotate and only else
+                sorted({current(n) for n in names if len(current(n)) >= SECRET_MIN})
                 for key, names in groups.items()}
     conflicts = []
     for key, names in groups.items():
@@ -601,7 +621,7 @@ def cmd_init_auth(els, rotate=False):
             if e['start'] in edits:
                 continue
             own = own_attr(e)
-            edits[e['start']] = (e, own, secret, 'added' if own is None else 'replaced short')
+            edits[e['start']] = (e, own, secret, 'added' if own is None else 'replaced' if rotate and only else 'replaced short')
             # record it in memory so hosts that inherit from this tag see it
             if own is None:
                 e['attrs'] = e['attrs'] + [('auth_secret', secret, None, None, None, None)]
@@ -631,9 +651,13 @@ def cmd_init_auth(els, rotate=False):
         e, own, secret, what = edits[start]
         print('  %s %s: %s auth_secret' % (e['kind'], e['name'], what))
     print('%d tag(s) updated' % len(edits))
+    changed = [n for n in sorted(hosts) if current(n) != before[n]] if only else []
+    if changed:
+        print('hosts with a new auth_secret: %s' % ', '.join(hosts[n]['name'] for n in changed))
     save(path, text)
     if rotate:
-        print('Everyone must sign in again, and apikeys and tokens issued before this no longer work.')
+        who = 'Users of those hosts' if only else 'Everyone'
+        print('%s must sign in again, and apikeys and tokens issued before this no longer work.' % who)
 
 
 # ---------------------------------------------------------------- main
@@ -650,7 +674,7 @@ def main():
     ap.add_argument('--type', help='list databases: filter by dbtype')
     ap.add_argument('--format', choices=('table', 'csv'), default='table', help='output format (default table)')
     ap.add_argument('--fields', help='list: comma-separated attribute names to output')
-    ap.add_argument('--name', help='checkhosts/checkdbs: check just this host/database')
+    ap.add_argument('--name', help='checkhosts/checkdbs/--*_auth_secret: just this host/database')
     ap.add_argument('--timeout', type=float, default=3.0, help='checkhosts/checkdbs: seconds per lookup/connect (default 3)')
     ap.add_argument('--init_auth_secret', action='store_true', help='add a random auth_secret to each database your hosts sign in against')
     ap.add_argument('--rotate_auth_secret', action='store_true', help='replace every auth_secret and add any missing; cancels all sign-ins, apikeys and tokens')
@@ -659,10 +683,14 @@ def main():
     args = ap.parse_args()
     if args.init_auth_secret or args.rotate_auth_secret:
         flag = '--rotate_auth_secret' if args.rotate_auth_secret else '--init_auth_secret'
-        if args.cmd:
-            die('%s takes no command' % flag)
+        hosts = [h for h in [args.cmd] + args.rest if h]
+        if args.name is not None:
+            hosts.append(args.name)
+        if len(hosts) > 1 or (hosts and not hosts[0].strip()):
+            die('%s takes one HOST, or none for every host' % flag)
         BACKUP = not args.no_backup
-        cmd_init_auth(load_all(find_config(args.config)), args.rotate_auth_secret)
+        cmd_init_auth(load_all(find_config(args.config)), args.rotate_auth_secret,
+                      hosts[0] if hosts else None)
         return
     if not args.cmd or args.cmd.lower() == 'help':
         ap.print_help()
