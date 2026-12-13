@@ -37,8 +37,8 @@ The file managed is `config.xml` — `--config PATH`, else `./config.xml`, else 
 | `add database NAME [ATTR=VALUE …]` | new `<database>` |
 | `rm host\|database\|gitrepo NAME` | remove the whole tag (`<allhost>` is refused) |
 | `validate` | is `config.xml` well-formed XML? |
-| `--init_auth_secret` | add a random `auth_secret` to each database your hosts use (see below) |
-| `--rotate_auth_secret` | replace every `auth_secret` and add any missing (see below) |
+| `--init_auth_secret [HOST]` | add a random `auth_secret` to each database your hosts use, or just HOST's (see below) |
+| `--rotate_auth_secret [HOST]` | replace every `auth_secret` and add any missing, or just HOST's (see below) |
 
 For `allhost` there is no name, so the command is `set allhost ATTR VALUE` / `unset allhost ATTR` (the tool inserts the empty name internally).
 
@@ -74,6 +74,19 @@ python wconfig.py --rotate_auth_secret
 - **Everything signed with the old secrets stops working.** Everyone signs in again, and apikeys and tokens have to be reissued (`dasql.ini`, `postedit.xml`, wamcp, scripts).
 - Secrets are per server. A host that exists on two servers gets a different secret on each.
 - The `config.xml.bak-*` it writes still holds the old secrets and your database passwords, so move or delete it.
+
+## One domain only
+Put a host name after either flag (`--name HOST` works too):
+
+```
+python wconfig.py --init_auth_secret example.com
+python wconfig.py --rotate_auth_secret example.com
+```
+
+- **It covers the domain's database**, so every host on that database (such as `www.`) gets the same secret. The hosts that changed are listed.
+- **Other databases and `<allhost>` are not edited.** If a host on another database also reads the same `<database>` tag, the secret goes on the `<host>` tag instead.
+- A host that inherits through `sameas` picks up the new secret even if it uses another database. It appears in the list.
+- `--rotate_auth_secret HOST` signs out only the users of the listed hosts.
 
 ## Examples
 ```
