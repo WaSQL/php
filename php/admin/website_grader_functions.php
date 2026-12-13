@@ -2182,7 +2182,7 @@ function websiteGraderEmailForm(){
 	$v_note=isset($ini['note'])?$ini['note']:'';
 	//$rtn='<div class="w_centerpop_title"><span class="icon-mail"></span> Email SEO &amp; AIO Report</div>'.PHP_EOL;
 	//$rtn.='<div class="w_centerpop_content" style="min-width:300px;max-width:460px;">'.PHP_EOL;
-	$rtn.='<div class="w_small w_gray" style="margin-bottom:10px;">Send the '.encodeHtml($rep['grade']['percent']).'% report for <span class="w_dblue">'.encodeHtml($host).'</span> ('.count($rep['pages']).' page'.(count($rep['pages'])==1?'':'s').' crawled) as a formatted email.'.(count($ini)?' <span class="w_success">Prefilled from website_grader.ini</span> ('.encodeHtml(implode(', ',array_keys($ini))).').':'').'</div>'.PHP_EOL;
+	$rtn='<div class="w_small w_gray" style="margin-bottom:10px;">Send the '.encodeHtml($rep['grade']['percent']).'% report for <span class="w_dblue">'.encodeHtml($host).'</span> ('.count($rep['pages']).' page'.(count($rep['pages'])==1?'':'s').' crawled) as a formatted email.'.(count($ini)?' <span class="w_success">Prefilled from website_grader.ini</span> ('.encodeHtml(implode(', ',array_keys($ini))).').':'').'</div>'.PHP_EOL;
 	$rtn.='<form method="post" action="/php/admin.php" data-setprocessing="grader_email_status" onsubmit="return wacss.ajaxPost(this,\'grader_email_status\');">'.PHP_EOL;
 	$rtn.='	<input type="hidden" name="_menu" value="website_grader" />'.PHP_EOL;
 	$rtn.='	<input type="hidden" name="func" value="email" />'.PHP_EOL;
@@ -2205,7 +2205,7 @@ function websiteGraderEmailForm(){
 	$rtn.='			<input type="text" class="wacss_input" name="bcc" value="'.encodeHtml($v_bcc).'" placeholder="name@example.com, name2@example.com" style="width:100%;box-sizing:border-box;" /></div>'.PHP_EOL;
 	$rtn.='	</div>'.PHP_EOL;
 	$rtn.='	<div style="margin-bottom:10px;"><label class="w_bold">Note <span class="w_gray w_small">(optional)</span></label>'.PHP_EOL;
-	$rtn.='		<textarea class="wacss_textarea" name="note" rows="'.(strlen($v_note)?'8':'3').'" placeholder="Add a short message&hellip;" style="width:100%;box-sizing:border-box;">'.encodeHtml($v_note).'</textarea></div>'.PHP_EOL;
+	$rtn.='		<textarea class="wacss_textarea" name="note" rows="'.(strlen($v_note)?'8':'3').'" placeholder="Replaces the default welcome message&hellip;" style="width:100%;box-sizing:border-box;">'.encodeHtml($v_note).'</textarea></div>'.PHP_EOL;
 	$rtn.='	<div style="display:flex;gap:8px;justify-content:flex-end;">'.PHP_EOL;
 	$rtn.='		<button type="button" class="wacss_button" onclick="wacss.centerpopClose();return false;">Cancel</button>'.PHP_EOL;
 	$rtn.='		<button type="submit" class="wacss_button '.configValue('admin_color').'"><span class="icon-mail"></span> Send Report</button>'.PHP_EOL;
@@ -2272,7 +2272,8 @@ function websiteGraderSendReport(){
 		return '<div class="w_danger" style="padding:8px 0;"><span class="icon-warning"></span> No valid sender address is configured (config.xml <b>email_from</b>). Cannot send mail from this site.</div>';
 	}
 	$fromheader=strlen($fromname)?($fromname.' <'.$from.'>'):$from;
-	$subject='SEO, AEO & GEO Report: '.$host.' — '.$rep['grade']['percent'].'% (Grade '.$rep['grade']['letter'].')';
+	//no score or letter grade in the subject - a low grade reads as harsh in an inbox
+	$subject='SEO, AEO & GEO Report: '.$host;
 	$message=websiteGraderEmailHTML($rep,$note,$fromname,$toname);
 	$mailopts=array('to'=>$to,'from'=>$fromheader,'subject'=>$subject,'message'=>$message);
 	if(isEmail($replyto)){$mailopts['reply-to']=$replyto;}
@@ -2327,14 +2328,19 @@ function websiteGraderEmailHTML($rep,$note='',$fromname='',$toname=''){
 	if(isset($rep['redirectnotice']) && strlen($rep['redirectnotice'])){
 		$h.='<div style="background:#fdf3e0;border:1px solid #f0ad4e;border-radius:8px;padding:10px 14px;margin-bottom:16px;color:#8a5a00;">'.encodeHtml($rep['redirectnotice']).'</div>'.PHP_EOL;
 	}
-	//warm, personal greeting
-	$h.='<div style="margin-bottom:14px;">Hi '.(strlen($toname)?encodeHtml($toname):'there').',</div>'.PHP_EOL;
-	$h.='<div style="margin-bottom:16px;">Here'."'".'s a look at how <b>'.encodeHtml($host).'</b> is doing for search engines and AI visibility'.(strlen($fromname)?(', put together by '.encodeHtml($fromname)):'').'. It scored <b>'.$grade['percent'].'%</b> ('.$grade['pass'].' of '.$grade['total'].' checks passed) &mdash; details are below, along with plain-language explanations for any terms that might be new to you.</div>'.PHP_EOL;
-	//optional note
+	//welcome: the sender's note, when given, replaces the default wording. The "Hi ..." line is
+	//also dropped when the note opens with its own salutation ("Tyler," / "Hi Tyler").
+	$greeting='<div style="margin-bottom:14px;">Hi '.(strlen($toname)?encodeHtml($toname):'there').',</div>'.PHP_EOL;
 	if(strlen($note)){
-		$h.='<div style="background:#f7f8fa;border:1px solid #e6e8eb;border-radius:8px;padding:12px 14px;margin-bottom:16px;">';
-		if(strlen($fromname)){$h.='<div style="font-size:12px;color:#8a9099;margin-bottom:4px;">Note from '.encodeHtml($fromname).':</div>';}
-		$h.='<div style="white-space:pre-wrap;">'.nl2br(encodeHtml($note)).'</div></div>'.PHP_EOL;
+		$firstline=trim(strtok($note,"\r\n"));
+		$salutation=preg_match('/^(hi|hello|hey|dear|good (morning|afternoon|evening))\b/i',$firstline)
+			|| preg_match('/^[^.!?]{1,40}[,:]$/',$firstline);
+		if(!$salutation){$h.=$greeting;}
+		$h.='<div style="margin-bottom:16px;">'.nl2br(encodeHtml($note)).'</div>'.PHP_EOL;
+	}
+	else{
+		$h.=$greeting;
+		$h.='<div style="margin-bottom:16px;">Here'."'".'s a look at how <b>'.encodeHtml($host).'</b> is doing for search engines and AI visibility'.(strlen($fromname)?(', put together by '.encodeHtml($fromname)):'').'. It scored <b>'.$grade['percent'].'%</b> ('.$grade['pass'].' of '.$grade['total'].' checks passed) &mdash; details are below, along with plain-language explanations for any terms that might be new to you.</div>'.PHP_EOL;
 	}
 	//grade hero
 	$h.='<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;background:#f7f8fa;border:1px solid #e6e8eb;border-radius:12px;margin-bottom:18px;"><tr>';
