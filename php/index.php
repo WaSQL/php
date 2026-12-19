@@ -105,10 +105,9 @@ global $CONFIG;
 
 $stime=microtime(true);
 include_once("{$progpath}/config.php");
-//hide server?
-if(!isset($CONFIG['show_server'])){
-	@header("Server: noyb v3.2.1 (magic)");
-	@header('X-Powered-By: fairydust');
+//hide tech fingerprint unless show_server is 1/true (Server header is controlled by Apache ServerTokens)
+if(!isset($CONFIG['show_server']) || !in_array(strtolower(trim($CONFIG['show_server'])),array('1','true'))){
+	@header_remove('X-Powered-By');
 }
 //check for timezone
 if(isset($CONFIG['timezone'])){
@@ -587,7 +586,6 @@ if(isset($_REQUEST['_remind']) && $_REQUEST['_remind']==1 && isset($_REQUEST['em
 			if($sendopts['ok']==true || (isNum($sendopts['ok']) && $sendopts['ok']==1)){
 				echo '<h4 class="w_success"><span class="icon-mark w_success w_bigger"></span> Account found!</h4>'."\n";
 				echo 'We have sent your login information to ' . $ruser['email'];
-				echo '<div style="display:none">'.printValue($sendopts).'</div>';
 				exit;
             }
             else{
