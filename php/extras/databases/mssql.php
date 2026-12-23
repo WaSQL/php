@@ -548,6 +548,28 @@ function mssqlCreateDBTable($table='',$fields=array()){
     $query .= ")".PHP_EOL;
     return mssqlExecuteSQL($query);
 }
+//---------- begin function mssqlUserValue ----------
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @describe who is making the change: the user id for number columns, else the username
+*/
+function mssqlUserValue($field){
+	global $USER;
+	if(preg_match('/(int|numeric|decimal)/i',$field['type'])){return isset($USER['_id'])?(int)$USER['_id']:0;}
+	return isset($USER['username'])?$USER['username']:'';
+}
+//---------- begin function mssqlQuoteValue ----------
+/**
+* @describe returns a value as a quoted sql string with its quotes doubled, safe to put into a query (bug #114).
+*	SQL Server converts it to the type of the column, and refuses it if it does not fit
+* @param val mixed - arrays are joined with a colon
+* @return string
+* @usage $sql="name=".mssqlQuoteValue("O'Brien");
+*/
+function mssqlQuoteValue($val){
+	if(is_array($val)){$val=implode(':',$val);}
+	return "'".mssqlEscapeString((string)$val)."'";
+}
 function mssqlEscapeString($str){
 	$str = str_replace("'","''",$str);
 	return $str;
@@ -1100,6 +1122,7 @@ function mssqlDBConnect($params=array()){
 */
 function mssqlAddDBRecord($params=array()){
 	global $USER;
+	global $DATABASE;
 	if(!isset($params['-table'])){return 'mssqlAddRecord error: No table specified.';}
 	$fields=mssqlGetDBFieldInfo($params['-table'],$params);
 	$sequence='';
@@ -1119,38 +1142,24 @@ function mssqlAddDBRecord($params=array()){
 		$params['_cdate']=strtoupper(date('d-M-Y  H:i:s'));
 	}
 	if(isset($fields['cuser'])){
-		$params['cuser']=$USER['username'];
+		$params['cuser']=mssqlUserValue($fields['cuser']);
 	}
 	elseif(isset($fields['_cuser'])){
-		$params['_cuser']=$USER['username'];
+		$params['_cuser']=mssqlUserValue($fields['_cuser']);
 	}
-	$valstr='';
+	$opts=array('fields'=>array(),'values'=>array());
 	foreach($params as $k=>$v){
 		$k=strtolower($k);
-		if(!strlen(trim($v))){continue;}
 		if(!isset($fields[$k])){continue;}
-		if(is_array($params[$k])){
-            	$params[$k]=implode(':',$params[$k]);
+		if(is_array($v)){$v=implode(':',$v);}
+		if(!strlen(trim((string)$v))){continue;}
+		if(($k=='cdate' || $k=='_cdate') && strtolower($fields[$k]['type'])=='date'){
+			$v=date('Y-m-d',strtotime($v));
 		}
-		switch(strtolower($fields[$k]['type'])){
-        	case 'integer':
-        	case 'number':
-        		$opts['values'][]=$params[$k];
-        	break;
-        	case 'date':
-				if($k=='cdate' || $k=='_cdate'){
-					$params[$k]=date('Y-m-d',strtotime($v));
-				}
-        		$opts['values'][]="'{$params[$k]}'";
-        	break;
-        	default:
-        		$opts['values'][]="'{$params[$k]}'";
-        	break;
-		}
-        $params[$k]=str_replace("'","''",$params[$k]);
-
-        $opts['fields'][]=trim(strtoupper($k));
+		$opts['fields'][]=strtoupper($k);
+		$opts['values'][]=mssqlQuoteValue($v);
 	}
+	if(!count($opts['fields'])){return 'mssqlAddRecord error: No fields to add.';}
 	$fieldstr=implode('","',$opts['fields']);
 	$valstr=implode(',',$opts['values']);
 	//determine output field - identity column to return
@@ -1171,6 +1180,8 @@ function mssqlAddDBRecord($params=array()){
 ENDOFQUERY;
 	$recs=mssqlQueryResults($query,$params);
 	if(isset($recs[0][$output_field])){return $recs[0][$output_field];}
+	$err=isset($DATABASE['_lastquery']['error'])?(string)$DATABASE['_lastquery']['error']:'';
+	if(strlen($err)){return "mssqlAddRecord error: {$err}";}
 	return $recs;
 }
 //---------- begin function mssqlEditDBRecord ----------
@@ -1185,7 +1196,7 @@ ENDOFQUERY;
 * 	[-dbuser] - username
 * 	[-dbpass] - password
 * 	other field=>value pairs to edit
-* @return boolean returns true on success
+* @return mixed 1 on success, or an error string
 * @usage $id=mssqlEditDBRecord(array('-table'=>'abc','-where'=>"id=3",'name'=>'bob','age'=>25));
 */
 function mssqlEditDBRecord($params=array(),$id=0,$opts=array()){
@@ -1198,38 +1209,34 @@ function mssqlEditDBRecord($params=array(),$id=0,$opts=array()){
 	if(!isset($params['-table'])){return 'mssqlEditRecord error: No table specified.';}
 	if(!isset($params['-where'])){return 'mssqlEditRecord error: No where specified.';}
 	global $USER;
+	global $DATABASE;
 	$fields=mssqlGetDBFieldInfo($params['-table'],$params);
 	$opts=array();
 	if(isset($fields['edate'])){
-		$params['edate']=strtoupper(date('Y-M-d H:i:s'));
+		$params['edate']=date('Y-m-d\TH:i:s');
 	}
 	elseif(isset($fields['_edate'])){
-		$params['_edate']=strtoupper(date('Y-M-d H:i:s'));
+		$params['_edate']=date('Y-m-d\TH:i:s');
 	}
 	if(isset($fields['euser'])){
-		$params['euser']=$USER['username'];
+		$params['euser']=mssqlUserValue($fields['euser']);
 	}
 	elseif(isset($fields['_euser'])){
-		$params['_euser']=$USER['username'];
+		$params['_euser']=mssqlUserValue($fields['_euser']);
 	}
+	$updates=array();
 	foreach($params as $k=>$v){
 		$k=strtolower($k);
-		if(!strlen(trim($v))){continue;}
 		if(!isset($fields[$k])){continue;}
 		if($k=='cuser' || $k=='cdate'){continue;}
-		if(is_array($params[$k])){
-            $params[$k]=implode(':',$params[$k]);
+		if(is_array($v)){$v=implode(':',$v);}
+		if(!strlen(trim((string)$v))){continue;}
+		if(($k=='edate' || $k=='_edate') && strtolower($fields[$k]['type'])=='date'){
+			$v=date('Y-m-d',strtotime($v));
 		}
-		switch(strtolower($fields[$k]['type'])){
-        	case 'date':
-				if($k=='edate' || $k=='_edate'){
-					$params[$k]=date('Y-m-d',strtotime($v));
-				}
-        	break;
-		}
-        $params[$k]=str_replace("'","''",$params[$k]);
-        $updates[]="upper({$k})=upper('{$params[$k]}')";
+		$updates[]="[{$k}]=".mssqlQuoteValue($v);
 	}
+	if(!count($updates)){return 'mssqlEditRecord error: No fields to edit.';}
 	$updatestr=implode(', ',$updates);
     $query=<<<ENDOFQUERY
 		UPDATE {$params['-table']}
@@ -1237,7 +1244,9 @@ function mssqlEditDBRecord($params=array(),$id=0,$opts=array()){
 		WHERE {$params['-where']}
 ENDOFQUERY;
 	mssqlQueryResults($query,$params);
-	return;
+	$err=isset($DATABASE['_lastquery']['error'])?(string)$DATABASE['_lastquery']['error']:'';
+	if(strlen($err)){return "mssqlEditRecord error: {$err}";}
+	return 1;
 }
 //---------- begin function mssqlGetDBCount--------------------
 /**
@@ -1728,13 +1737,13 @@ function mssqlQueryResults($query='',$params=array()){
 	if((int)phpversion()>=7){
 		if(!$dbh_mssql){
 			$errors=(array)sqlsrv_errors();
+			$DATABASE['_lastquery']['error']=isset($errors[0]['message'])?$errors[0]['message']:'unknown error';
 			if(isset($errors[0]['message'])){
 				$errors=array(
 					'function'=>'mssqlQueryResults',
 					'message'=>'connect failed',
 					'error'=>$errors[0]['message'],
-					'query'=>$query,
-					'values'=>$values
+					'query'=>$query
 				);
 				debugValue($errors);
 			}
@@ -1748,14 +1757,14 @@ function mssqlQueryResults($query='',$params=array()){
 		$data = sqlsrv_query($dbh_mssql,$query);
 		if( $data === false ) {
 			$errors=(array)sqlsrv_errors();
+			$DATABASE['_lastquery']['error']=isset($errors[0]['message'])?$errors[0]['message']:'unknown error';
 			sqlsrv_close($dbh_mssql);
 			if(isset($errors[0]['message'])){
 				$errors=array(
 					'function'=>'mssqlQueryResults',
 					'message'=>'query failed',
 					'error'=>$errors[0]['message'],
-					'query'=>$query,
-					'values'=>$values
+					'query'=>$query
 				);
 				debugValue($errors);
 			}

@@ -4,7 +4,8 @@
 		run cron_scheduler.php from a command-line every minute as follows
 		On linux, add to the crontab
 * * * * * php /var/www/wasql/php/cron_scheduler.php >/var/www/wasql/php/cron_scheduler.log 2>&1
-* * * * * /var/www/wasql/php/cron_worker.sh >/var/www/wasql/php/cron_worker.log 2>&1
+* * * * * /bin/bash /var/www/wasql/php/cron_worker.sh >/var/www/wasql/php/cron_worker.log 2>&1
+		(keep the /bin/bash: git does not mark this file executable, and without it cron cannot run it)
 		On Windows, add it as a scheduled task - Command Prompt as administrator:
 			https://www.windowscentral.com/how-create-task-using-task-scheduler-command-prompt
 			Create:
@@ -265,7 +266,7 @@ and (
 	)
 and (
 	ifnull(end_date,'')=''
-	or date(end_date) <= date(now())
+	or date(end_date) >= date(now())
 	)
 and 
 	(

@@ -134,7 +134,7 @@ while($etime < 55){
 		$wherestr=<<<ENDOFWHERE
 		active=1 and paused != 1 and running != 1 and run_cmd is not null
 		and (date(now()) >= date(begin_date) or begin_date is null or length(begin_date)=0)
-		and (date(end_date) <= date(now()) or end_date is null or length(end_date)=0)
+		and (date(end_date) >= date(now()) or end_date is null or length(end_date)=0)
 	    and (run_date < date_sub(now(), interval 1 minute) or run_date is null or length(run_date)=0)
 ENDOFWHERE;
 		if(is_file($runnow_afile)){

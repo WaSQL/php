@@ -4,7 +4,8 @@
 		run cron_worker.php from a command-line every minute as follows
 		you can run multiple to handle heavy loads - it will handle the queue
 		On linux, add to the crontab
-		* * * * * /var/www/wasql_live/php/cron_worker.sh >/var/www/wasql_live/php/cron_worker.log 2>&1
+		* * * * * /bin/bash /var/www/wasql_live/php/cron_worker.sh >/var/www/wasql_live/php/cron_worker.log 2>&1
+		(keep the /bin/bash: git does not mark this file executable, and without it cron cannot run it)
 		On Windows, add it as a scheduled task - Command Prompt as administrator:
 			https://www.windowscentral.com/how-create-task-using-task-scheduler-command-prompt
 			Create:
