@@ -317,9 +317,10 @@ function duckdbAddDBFields($table,$fields=array(),$maintain_order=1){
 			continue;
 		}
 		$crec=array('name'=>$name,'type'=>$type);
-		$fieldstr="{$safe_field} {$type}";
-		$crec['query']="ALTER TABLE {$safe_table} ADD ({$fieldstr})";
-		$crec['result']=duckdbExecuteSQL($crec['query']);
+		$crec['query']="ALTER TABLE {$safe_table} ADD COLUMN {$safe_field} ".duckdbColumnAttributes($type);
+		$err=duckdbAlterDBTableExec(array($crec['query']));
+		$crec['result']=strlen($err)?0:1;
+		if(strlen($err)){$crec['error']=$err;}
 		$recs[]=$crec;
 	}
 	return $recs;
@@ -348,76 +349,91 @@ function duckdbDropDBFields($table,$fields=array()){
 			continue;
 		}
 		$crec=array('name'=>$name);
-		$crec['query']="ALTER TABLE {$safe_table} DROP ({$safe_field})";
-		$crec['result']=duckdbExecuteSQL($crec['query']);
+		$crec['query']="ALTER TABLE {$safe_table} DROP COLUMN {$safe_field}";
+		$err=duckdbAlterDBTableExec(array($crec['query']));
+		$crec['result']=strlen($err)?0:1;
+		if(strlen($err)){$crec['error']=$err;}
 		$recs[]=$crec;
 	}
 	return $recs;
 }
+//---------- begin function duckdbColumnAttributes ----------
+/**
+* @describe removes the MySQL COMMENT clause from column attributes, since duckdb does not take one there
+* @param str string - i.e. "int NULL COMMENT 'age in years'"
+* @return string
+* @exclude  - this function is for internal use and thus excluded from the manual
+* @usage $type=duckdbColumnAttributes($type);
+*/
+function duckdbColumnAttributes($str){
+	return trim(preg_replace("/\\s+COMMENT\\s+'(?:[^']|'')*'/i",'',(string)$str));
+}
+//---------- begin function duckdbAlterDBTableExec ----------
+/**
+* @describe runs ALTER TABLE statements as one unit: if any fails, none of them take effect
+* @param queries array - one statement for each column, since duckdb does not take more
+* @return string - blank on success, otherwise the error
+* @exclude  - this function is for internal use and thus excluded from the manual
+* @usage $err=duckdbAlterDBTableExec($queries);
+*/
+function duckdbAlterDBTableExec($queries){
+	global $DATABASE;
+	global $duckdbGetDBFieldInfoCache;
+	if(duckdbIsFileMode()){return 'a data file or folder cannot be altered';}
+	//every call is its own duckdb process, so the whole transaction has to go in one
+	$ok=duckdbExecuteSQL('BEGIN TRANSACTION; '.implode('; ',$queries).'; COMMIT;');
+	$err='';
+	if(!$ok){
+		$err=isset($DATABASE['_lastquery']['error'])?trim((string)$DATABASE['_lastquery']['error']):'';
+		if(!strlen($err)){$err='unknown error';}
+	}
+	//the table may look different now
+	$duckdbGetDBFieldInfoCache=array();
+	clearDBCache(array('databaseTables','getDBFieldInfo','isDBTable'));
+	return $err;
+}
 //---------- begin function duckdbAlterDBTable--------------------
 /**
-* @describe alters fields in given table
+* @describe changes a table to have the given fields: adds the missing ones and DROPS the ones that are not listed.
+*	WaSQL fields (names that start with an underscore) are never dropped. All of it happens or none of it.
+*	The type of an existing field is left as it is
 * @param table string - name of table to alter
-* @param params array - list of field/attributes to edit
-* @return mixed - 1 on success, error string on failure
+* @param params array - complete list of field/attributes the table should have
+* @return mixed - 1 on success, 'Nothing changed', or an error string on failure
 * @usage
-*	$ok=duckdbAlterDBTable('comments',array('comment'=>"varchar(1000) NULL"));
+*	$ok=duckdbAlterDBTable('comments',array('name'=>"varchar(50) NULL",'comment'=>"varchar(1000) NULL"));
 */
 function duckdbAlterDBTable($table,$fields=array(),$maintain_order=1){
+	global $duckdbGetDBFieldInfoCache;
 	// Safely quote table identifier
 	$safe_table = duckdbQuoteIdentifier($table);
-	if($safe_table === false){
-		return array('error' => 'Invalid table name');
-	}
+	if($safe_table === false){return 'duckdbAlterDBTable Error: Invalid table name';}
+	//an empty list would drop every field
+	if(!is_array($fields) || !count($fields)){return 'No params';}
+	if(duckdbIsFileMode()){return 'duckdbAlterDBTable Error: a data file or folder cannot be altered';}
+	$duckdbGetDBFieldInfoCache=array();
 	$info=duckdbGetDBFieldInfo($table);
-	if(!is_array($info) || !count($info)){
-		debugValue("duckdbAlterDBTable - {$table} is missing or has no fields".printValue($table));
-		return false;
-	}
-	$rtn=array();
-	//$rtn[]=$info;
-	$addfields=array();
+	if(!is_array($info) || !count($info)){return "No such table: {$table}";}
+	$queries=array();
+	$wanted=array();
 	foreach($fields as $name=>$type){
-		$lname=strtolower($name);
-		$uname=strtoupper($name);
-		if(isset($info[$name]) || isset($info[$lname]) || isset($info[$uname])){continue;}
-		// Safely quote field identifier
+		$name=str_replace(' ','_',strtolower(trim($name)));
 		$safe_field = duckdbQuoteIdentifier($name);
-		if($safe_field === false){
-			$rtn[] = "Invalid field name: {$name}";
-			continue;
-		}
-		$addfields[]="{$safe_field} {$type}";
+		if($safe_field === false){return "duckdbAlterDBTable Error: Invalid field name: {$name}";}
+		$wanted[$name]=1;
+		if(isset($info[$name])){continue;}
+		$queries[]="ALTER TABLE {$safe_table} ADD COLUMN {$safe_field} ".duckdbColumnAttributes($type);
 	}
-	$dropfields=array();
 	foreach($info as $name=>$finfo){
-		$lname=strtolower($name);
-		$uname=strtoupper($name);
-		if(!isset($fields[$name]) && !isset($fields[$lname]) && !isset($fields[$uname])){
-			// Safely quote field identifier
-			$safe_field = duckdbQuoteIdentifier($name);
-			if($safe_field === false){
-				$rtn[] = "Invalid field name: {$name}";
-				continue;
-			}
-			$dropfields[]=$safe_field;
-		}
+		if(isset($wanted[$name]) || stringBeginsWith($name,'_')){continue;}
+		$safe_field = duckdbQuoteIdentifier($finfo['name']);
+		if($safe_field === false){return "duckdbAlterDBTable Error: Invalid field name: {$finfo['name']}";}
+		$queries[]="ALTER TABLE {$safe_table} DROP COLUMN {$safe_field}";
 	}
-	if(count($dropfields)){
-		$fieldstr=implode(', ',$dropfields);
-		$query="ALTER TABLE {$safe_table} DROP ({$fieldstr})";
-		$ok=duckdbExecuteSQL($query);
-		$rtn[]=$query;
-		$rtn[]=$ok;
-	}
-	if(count($addfields)){
-		$fieldstr=implode(', ',$addfields);
-		$query="ALTER TABLE {$safe_table} ADD ({$fieldstr})";
-		$ok=duckdbExecuteSQL($query);
-		$rtn[]=$query;
-		$rtn[]=$ok;
-	}
-	return $rtn;
+	if(!count($queries)){return 'Nothing changed';}
+	$err=duckdbAlterDBTableExec($queries);
+	if(strlen($err)){return "duckdbAlterDBTable Error: {$err}";}
+	return 1;
 }
 function duckdbEscapeString($str){
 	$str = str_replace("'","''",$str);

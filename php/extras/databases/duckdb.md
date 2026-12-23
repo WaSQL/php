@@ -79,6 +79,7 @@ $tbls = dbGetRecords('datalake', ['-listtables'=>1]);
 - **It is a subprocess, not a connection.** Every query forks `duckdb`, so per-query overhead is much higher than an in-process driver, and nothing is shared between queries (no session state, no temp tables across calls).
 - **`duckdb` must be on the PATH of the *web server* user**, not your shell. A driver that works from CLI and fails under apache is almost always this.
 - All paths and identifiers are passed through `escapeshellarg()` / `duckdbQuoteIdentifier()`; keep it that way when extending the file — this is a shell boundary.
+- `duckdbAlterDBTable()` takes the **complete** field list: it adds missing fields and drops unlisted ones (never the `_` fields), all or nothing. It leaves an existing field's type alone. DuckDB can't add a field with `NOT NULL`; use a plain type or `DEFAULT`. Data files and folders can't be altered.
 - **BOM handling is explicit** (`duckdbCheckAndRemoveBOM`) because a UTF-8 BOM makes the first CSV column name unmatchable.
 - In folder mode the *table name is the filename*. Files with spaces or unusual characters need quoting in your SQL.
 - The header comment references the [odbc-scanner-duckdb-extension](https://github.com/rupurt/odbc-scanner-duckdb-extension), which lets DuckDB read *other* databases via ODBC — useful for cross-engine joins, unrelated to how WaSQL connects here.

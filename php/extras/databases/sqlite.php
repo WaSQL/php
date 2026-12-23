@@ -432,9 +432,10 @@ function sqliteAddDBFields($table,$fields=array(),$maintain_order=1){
 		}
 
 		$crec=array('name'=>$name,'type'=>$type);
-		$fieldstr="{$safe_field} {$type}";
-		$crec['query']="ALTER TABLE {$safe_table} ADD ({$fieldstr})";
-		$crec['result']=sqliteExecuteSQL($crec['query']);
+		$crec['query']="ALTER TABLE {$safe_table} ADD COLUMN {$safe_field} ".sqliteColumnAttributes($type);
+		$err=sqliteAlterDBTableExec(array($crec['query']));
+		$crec['result']=strlen($err)?0:1;
+		if(strlen($err)){$crec['error']=$err;}
 		$recs[]=$crec;
 	}
 	return $recs;
@@ -465,78 +466,131 @@ function sqliteDropDBFields($table,$fields=array()){
 		}
 
 		$crec=array('name'=>$name);
-		$crec['query']="ALTER TABLE {$safe_table} DROP ({$safe_field})";
-		$crec['result']=sqliteExecuteSQL($crec['query']);
+		$crec['query']="ALTER TABLE {$safe_table} DROP COLUMN {$safe_field}";
+		$err=sqliteAlterDBTableExec(array($crec['query']));
+		$crec['result']=strlen($err)?0:1;
+		if(strlen($err)){$crec['error']=$err;}
 		$recs[]=$crec;
 	}
 	return $recs;
 }
+//---------- begin function sqliteColumnAttributes ----------
+/**
+* @describe removes the MySQL COMMENT clause from column attributes, since sqlite does not have one
+* @param str string - i.e. "int NULL COMMENT 'age in years'"
+* @return string
+* @exclude  - this function is for internal use and thus excluded from the manual
+* @usage $type=sqliteColumnAttributes($type);
+*/
+function sqliteColumnAttributes($str){
+	return trim(preg_replace("/\\s+COMMENT\\s+'(?:[^']|'')*'/i",'',(string)$str));
+}
+//---------- begin function sqliteAlterDBTableExec ----------
+/**
+* @describe runs ALTER TABLE statements as one unit: if any fails, none of them take effect
+* @param queries array - one statement for each column, since sqlite does not take more
+* @return string - blank on success, otherwise the error
+* @exclude  - this function is for internal use and thus excluded from the manual
+* @usage $err=sqliteAlterDBTableExec($queries);
+*/
+function sqliteAlterDBTableExec($queries){
+	global $DATABASE;
+	global $sqliteGetDBFieldInfoCache;
+	$dbh_sqlite=sqliteDBConnect();
+	if(!is_object($dbh_sqlite)){return 'unable to connect';}
+	$dbh_sqlite->enableExceptions(true);
+	$start=microtime(true);
+	$err='';
+	$query='';
+	$saved=0;
+	try{
+		//a savepoint also works inside a transaction the caller has open
+		$dbh_sqlite->exec('SAVEPOINT wasql_alter');
+		$saved=1;
+		foreach($queries as $query){$dbh_sqlite->exec($query);}
+		$dbh_sqlite->exec('RELEASE wasql_alter');
+	}
+	catch(Exception $e){
+		$err=$e->getMessage();
+		if($saved==1){
+			try{
+				$dbh_sqlite->exec('ROLLBACK TO wasql_alter');
+				$dbh_sqlite->exec('RELEASE wasql_alter');
+			}
+			catch(Exception $e2){$err.='; '.$e2->getMessage();}
+		}
+	}
+	$stop=microtime(true);
+	$DATABASE['_lastquery']=array(
+		'start'=>$start,
+		'stop'=>$stop,
+		'time'=>$stop-$start,
+		'error'=>$err,
+		'query'=>strlen($err)?$query:implode('; ',$queries),
+		'function'=>'sqliteAlterDBTableExec'
+	);
+	if(strlen($err)){debugValue($DATABASE['_lastquery']);}
+	//the table may look different now
+	$sqliteGetDBFieldInfoCache=array();
+	clearDBCache(array('databaseTables','getDBFieldInfo','isDBTable'));
+	return $err;
+}
 //---------- begin function sqliteAlterDBTable--------------------
 /**
-* @describe alters fields in given table
+* @describe changes a table to have the given fields: adds the missing ones and DROPS the ones that are not listed.
+*	WaSQL fields (names that start with an underscore) are never dropped. All of it happens or none of it.
+*	SQLite cannot change the type of an existing field, so a different type is left as it is with a debugValue note
 * @param table string - name of table to alter
-* @param params array - list of field/attributes to edit
-* @return mixed - 1 on success, error string on failure
+* @param params array - complete list of field/attributes the table should have
+* @return mixed - 1 on success, 'Nothing changed', or an error string on failure
 * @usage
-*	$ok=sqliteAlterDBTable('comments',array('comment'=>"varchar(1000) NULL"));
+*	$ok=sqliteAlterDBTable('comments',array('name'=>"varchar(50) NULL",'comment'=>"varchar(1000) NULL"));
 */
 function sqliteAlterDBTable($table,$fields=array(),$maintain_order=1){
+	global $CONFIG;
+	global $sqliteGetDBFieldInfoCache;
 	// Validate and quote table name
 	$safe_table = sqliteQuoteIdentifier($table);
-	if($safe_table === false){
-		return array('sqliteAlterDBTable Error: Invalid table name');
-	}
-
+	if($safe_table === false){return 'sqliteAlterDBTable Error: Invalid table name';}
+	//an empty list would drop every field
+	if(!is_array($fields) || !count($fields)){return 'No params';}
+	$sqliteGetDBFieldInfoCache=array();
 	$info=sqliteGetDBFieldInfo($table);
-	if(!is_array($info) || !count($info)){
-		debugValue("sqliteAlterDBTable - {$table} is missing or has no fields".printValue($table));
-		return false;
-	}
-	$rtn=array();
-	//$rtn[]=$info;
-	$addfields=array();
+	if(!is_array($info) || !count($info)){return "No such table: {$table}";}
+	$queries=array();
+	$wanted=array();
+	$added=array();
+	$kept=array();
 	foreach($fields as $name=>$type){
-		$lname=strtolower($name);
-		$uname=strtoupper($name);
-		if(isset($info[$name]) || isset($info[$lname]) || isset($info[$uname])){continue;}
-
-		// Validate and quote field name
+		//same clean up as sqliteCreateDBTable
+		$name=str_replace(' ','_',strtolower(trim($name)));
 		$safe_field = sqliteQuoteIdentifier($name);
-		if($safe_field === false){
-			$rtn[]="Invalid field name: {$name}";
+		if($safe_field === false){return "sqliteAlterDBTable Error: Invalid field name: {$name}";}
+		$wanted[$name]=1;
+		$attributes=sqliteColumnAttributes($type);
+		if(isset($info[$name])){
+			$current=strtolower(trim((string)$info[$name]['_dbtype']));
+			if(strlen($current) && !stringBeginsWith(strtolower($attributes),$current)){$kept[]="{$name}: {$current}";}
 			continue;
 		}
-		$addfields[]="{$safe_field} {$type}";
+		$queries[]="ALTER TABLE {$safe_table} ADD COLUMN {$safe_field} {$attributes}";
+		$added[$name]=$type;
 	}
-	$dropfields=array();
 	foreach($info as $name=>$finfo){
-		$lname=strtolower($name);
-		$uname=strtoupper($name);
-		if(!isset($fields[$name]) && !isset($fields[$lname]) && !isset($fields[$uname])){
-			// Validate and quote field name
-			$safe_field = sqliteQuoteIdentifier($name);
-			if($safe_field === false){
-				$rtn[]="Invalid field name: {$name}";
-				continue;
-			}
-			$dropfields[]=$safe_field;
-		}
+		if(isset($wanted[$name]) || stringBeginsWith($name,'_')){continue;}
+		$safe_field = sqliteQuoteIdentifier($finfo['name']);
+		if($safe_field === false){return "sqliteAlterDBTable Error: Invalid field name: {$finfo['name']}";}
+		$queries[]="ALTER TABLE {$safe_table} DROP COLUMN {$safe_field}";
 	}
-	if(count($dropfields)){
-		$fieldstr=implode(', ',$dropfields);
-		$query="ALTER TABLE {$safe_table} DROP ({$fieldstr})";
-		$ok=sqliteExecuteSQL($query);
-		$rtn[]=$query;
-		$rtn[]=$ok;
+	if(count($kept)){debugValue("sqliteAlterDBTable - {$table}: sqlite cannot change the type of an existing field. Kept ".implode(', ',$kept));}
+	if(!count($queries)){return 'Nothing changed';}
+	$err=sqliteAlterDBTableExec($queries);
+	if(strlen($err)){return "sqliteAlterDBTable Error: {$err}";}
+	//meta data lives in the main database, so skip it for a named connection
+	if(isSqlite() && !isset($CONFIG['db'])){
+		foreach($added as $name=>$type){instantDBMeta($table,$name,$type);}
 	}
-	if(count($addfields)){
-		$fieldstr=implode(', ',$addfields);
-		$query="ALTER TABLE {$safe_table} ADD ({$fieldstr})";
-		$ok=sqliteExecuteSQL($query);
-		$rtn[]=$query;
-		$rtn[]=$ok;
-	}
-	return $rtn;
+	return 1;
 }
 function sqliteEscapeString($str){
 	$str = str_replace("'","''",$str);
@@ -852,8 +906,11 @@ function sqliteGetDBIndexes($tablename=''){
 }
 function sqliteGetDBTableIndexes($tablename=''){
 	global $databaseCache;
-	if(isset($databaseCache['sqliteGetDBTableIndexes'][$tablename])){
-		return $databaseCache['sqliteGetDBTableIndexes'][$tablename];
+	global $CONFIG;
+	//two databases can have a table with the same name
+	$cachekey=(isset($CONFIG['db'])?$CONFIG['db']:'').':'.$tablename;
+	if(isset($databaseCache['sqliteGetDBTableIndexes'][$cachekey])){
+		return $databaseCache['sqliteGetDBTableIndexes'][$cachekey];
 	}
 	$filter='';
 	if(strlen($tablename)){
@@ -891,8 +948,8 @@ function sqliteGetDBTableIndexes($tablename=''){
  	ORDER BY 1,6
 ENDOFQUERY;
 	$recs=sqliteQueryResults($query);
-	$databaseCache['sqliteGetDBTableIndexes'][$tablename]=$recs;
-	return $databaseCache['sqliteGetDBTableIndexes'][$tablename];
+	$databaseCache['sqliteGetDBTableIndexes'][$cachekey]=$recs;
+	return $databaseCache['sqliteGetDBTableIndexes'][$cachekey];
 }
 
 //---------- begin function sqliteListRecords
@@ -1652,7 +1709,9 @@ function sqliteGetDBFields($table='',$allfields=0){
 function sqliteGetDBFieldInfo($tablename,$params=array()){
 	if(!strlen(trim($tablename))){return;}
 	global $sqliteGetDBFieldInfoCache;
-	$key=$tablename.encodeCRC(json_encode($params));
+	//two databases can have a table with the same name
+	global $CONFIG;
+	$key=(isset($CONFIG['db'])?$CONFIG['db']:'').':'.$tablename.encodeCRC(json_encode($params));
 	//clear cache?
 	if(isset($params['-force']) && $params['-force'] && $sqliteGetDBFieldInfoCache[$key]){
 		unset($sqliteGetDBFieldInfoCache[$key]);

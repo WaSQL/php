@@ -68,7 +68,7 @@ $ok   = dbExecuteSQL('local_cache', "UPDATE items SET status=1 WHERE _id=5");
 - **Writers serialize.** SQLite takes a database-level write lock, so a slow write blocks every other request touching that file. It suits caches, lookups and single-user tools — not a busy multi-user site.
 - **Types are advisory.** SQLite uses dynamic typing, so `sqliteGetDBFieldInfo` reports the declared type while the stored value may be anything. Don't rely on it for validation.
 - **No cert/TLS attributes** — meaningless for a local file.
-- `ALTER TABLE` support in SQLite is limited (no drop-column on older versions), so `sqliteDropDBFields()` may need a table rebuild depending on the SQLite version.
+- `ALTER TABLE` in SQLite is limited. `sqliteAlterDBTable()` takes the **complete** field list: it adds missing fields and drops unlisted ones (never the `_` fields), all or nothing. It can't change an existing field's type. Dropping needs SQLite 3.35+ and fails on an indexed field; adding a `NOT NULL` field to a table with rows needs a default.
 
 ## See also
 `duckdb.md` — the other file-based engine here, better suited to analytical queries over CSV/Parquet. `sqlite-tuner.md` / `sqlite-tuner.py` are a separate tuning tool.

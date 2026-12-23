@@ -195,6 +195,33 @@ function dbISQL($dsn,$user,$pass,$query){
 	$recs=csv2Arrays($lines,array('separator'=>'|'));
 	return $recs;
 }
+//---------- begin function dbMainConnection ----------
+/**
+* @describe remembers the main database connection, or puts it back. A db* call on a named connection switches
+*	$CONFIG['db'] and may replace the driver's shared handle. When the main database uses one of those drivers,
+*	later calls would otherwise go to the named database. Does nothing when the main database is MySQL
+* @param saved mixed - what an earlier call returned, to put it back
+* @return mixed - array to pass back in later, or null when there is nothing to do
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @usage
+*	$main=dbMainConnection();
+*	...
+*	dbMainConnection($main);
+*/
+function dbMainConnection($saved=null){
+	global $CONFIG;
+	$handles=array('dbh_sqlite','dbh_postgresql','dbh_oracle','dbh_mssql');
+	if(is_array($saved)){
+		if(is_null($saved['db'])){unset($CONFIG['db']);}
+		else{$CONFIG['db']=$saved['db'];}
+		foreach($handles as $name){$GLOBALS[$name]=$saved[$name];}
+		return null;
+	}
+	if(!isSqlite() && !isPostgreSQL() && !isOracle() && !isMssql()){return null;}
+	$rtn=array('db'=>isset($CONFIG['db'])?$CONFIG['db']:null);
+	foreach($handles as $name){$rtn[$name]=isset($GLOBALS[$name])?$GLOBALS[$name]:null;}
+	return $rtn;
+}
 //---------- db functions that allow you to pass in what database first
 /**
 * @exclude  - this function is for internal use only and thus excluded from the manual
@@ -222,6 +249,7 @@ function dbFunctionCall($func,$db,$args1='',$args2='',$args3='',$args4=''){
 	if(!isset($DATABASE[$db])){
 		return "Invalid db: {$db}";
 	}
+	$main=dbMainConnection();
 	$CONFIG['db']=$db;
 	switch(strtolower($DATABASE[$db]['dbtype'])){
 		case 'postgresql':
@@ -320,24 +348,30 @@ function dbFunctionCall($func,$db,$args1='',$args2='',$args3='',$args4=''){
 			//return executeSQL($sql);
 		break;
 	}
-	if(!function_exists($func)){
-		debugValue("Function '{$func}' does not exist");
-		return 0;
+	try{
+		if(!function_exists($func)){
+			debugValue("Function '{$func}' does not exist");
+			return 0;
+		}
+		elseif(!empty($args1) && !empty($args2) && !empty($args3) && !empty($args4)){
+			return call_user_func($func,$args1,$args2,$args3,$args4);
+		}
+		elseif(!empty($args1) && !empty($args2) && !empty($args3)){
+			return call_user_func($func,$args1,$args2,$args3);
+		}
+		elseif(!empty($args1) && !empty($args2)){
+			return call_user_func($func,$args1,$args2);
+		}
+		elseif(!empty($args1)){
+			return call_user_func($func,$args1);
+		}
+		else{
+			return call_user_func($func);
+		}
 	}
-	elseif(!empty($args1) && !empty($args2) && !empty($args3) && !empty($args4)){
-		return call_user_func($func,$args1,$args2,$args3,$args4);
-	}
-	elseif(!empty($args1) && !empty($args2) && !empty($args3)){
-		return call_user_func($func,$args1,$args2,$args3);
-	}
-	elseif(!empty($args1) && !empty($args2)){
-		return call_user_func($func,$args1,$args2);
-	}
-	elseif(!empty($args1)){
-		return call_user_func($func,$args1);
-	}
-	else{
-		return call_user_func($func);
+	finally{
+		//the main database may use the same driver, so put its connection back (bug #118)
+		dbMainConnection($main);
 	}
 }
 
@@ -452,6 +486,7 @@ function dbConnect($db,$params=array()){
 	if(!isset($DATABASE[$db])){
 		return "Invalid db: {$db}";
 	}
+	$main=dbMainConnection();
 	$CONFIG['db']=$db;
 	switch(strtolower($DATABASE[$db]['dbtype'])){
 		case 'mysql':
@@ -463,9 +498,14 @@ function dbConnect($db,$params=array()){
 			catch(Exception $e){
 				return false;
 			}
+			finally{
+				dbMainConnection($main);
+			}
 		break;
 		default:
-			return dbFunctionCall('dbConnect',$db,$params);
+			$dbh_named=dbFunctionCall('dbConnect',$db,$params);
+			dbMainConnection($main);
+			return $dbh_named;
 		break;
 	}
 	return "Invalid dbtype: {$db['dbtype']}";
@@ -7584,8 +7624,11 @@ function createDBTableFromFile($afile,$params=array()){
 		$params['count']+=1;
 		$cnt=count($line);
 		for($x=0;$x<$cnt;$x++){
+			//skip values past the last named column
+			if(!isset($params['-fields'][$x]) || !strlen($params['-fields'][$x])){continue;}
         	$key=$params['-fields'][$x];
-        	$val=$line[$x];
+        	$val=(string)$line[$x];
+        	if(!isset($params['-stats'][$key]['types'])){$params['-stats'][$key]['types']=array();}
         	$len=strlen($val);
         	//min
         	if(!isset($params['-stats'][$key]['min']) || $len < $params['-stats'][$key]['min']){
@@ -7677,9 +7720,9 @@ function createDBTableFromFile($afile,$params=array()){
 		$cnt=count($line);
 		$opts=array();
 		for($x=0;$x<$cnt;$x++){
-			if(isset($params['-fields'][$x])){
+			if(isset($params['-fields'][$x]) && strlen($params['-fields'][$x])){
 	        	$key=$params['-fields'][$x];
-	        	$val=trim($line[$x]);
+	        	$val=trim((string)$line[$x]);
 	        	if(strlen($val)){$opts[$key]=$val;}
 			}
 		}
