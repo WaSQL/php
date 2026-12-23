@@ -126,8 +126,11 @@ $rec['cost']        = isNum($opts['cost'])       ? $opts['cost']           : $nu
 ```
 - Works uniformly for `int`, `date`, `datetime` and `decimal`, on **both** add and edit — one idiom, no per-type special cases.
 - On an **edit** this is the only way to *clear* a value: simply omitting the key means "leave it alone", so a user who empties a field would see it silently keep its old value.
-- The int columns also accept the literal string `'null'` (case-insensitive), but that does **not** help the date columns, so prefer the `<sql>` form everywhere rather than remembering which type takes which.
+- The int, date, datetime and time columns also accept the literal string `'null'` (case-insensitive), but prefer the `<sql>` form everywhere rather than remembering which type takes which.
 - `<sql>…</sql>` is general-purpose raw SQL, not NULL-specific — `'<sql>NOW()</sql>'`, `'<sql>col+1</sql>'` work the same way.
+- **What runs as SQL (since 2026-12-23, bug #112).** *Harmless expressions* always run: `NULL`, numbers, quoted dates and date functions (`NOW()`, `CURDATE()`, `DATE_ADD(NOW(), INTERVAL 3 DAY)`…; the list is in `databaseIsSafeExpression()`). In date/datetime/time columns they also run without the tag. *Anything else* (columns, other functions, sub queries) needs the tag, and is stored as plain text when the visitor's request contains an `<sql>` tag anywhere.
+- An expression without the tag is now refused with a `Datatype Mismatch` error string: `'hits+1'` on a number column in `editDBRecord`, or `'date(name)'` on a date column. Write `'<sql>hits+1</sql>'`.
+- Still never copy stored visitor text into the tag, or build a tag from visitor text: `"<sql>{$rec['name']}</sql>"` runs it. A stored value that is itself a whole `<sql>…</sql>` also runs when a later request or cron copies it with `addDBRecord`/`editDBRecord`.
 
 ### `_pages.settings` — per-page config a site admin can edit at runtime
 `_pages` has a **`settings`** column intended for exactly this: JSON config *belonging to one page*, so a feature can be tuned from the page's own UI with no DDL, no new table, and no deploy. Read/write it like any other column, from the page itself:

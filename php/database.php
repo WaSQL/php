@@ -6696,6 +6696,64 @@ function addEditDBForm($params=array(),$customcode=''){
 	}
     return $rtn;
 	}
+//---------- begin function databaseIsSafeExpression ----------
+/**
+* @describe true when a value is an sql expression that can do no harm: only NULL, numbers, quoted dates and
+*	date/time functions. No columns, tables, sub queries or comments, so it may even come from a visitor (bug #112)
+* @param val string
+* @return boolean
+* @usage if(databaseIsSafeExpression('DATE_ADD(NOW(), INTERVAL 3 DAY)')){...}
+*/
+function databaseIsSafeExpression($val){
+	if(!is_string($val) || strlen($val) > 255){return false;}
+	//quoted dates and times, then numbers
+	$left=preg_replace("/'[0-9][0-9 \:\.\-\/]*'/",' ',$val);
+	if(preg_match('/(\-\-|\/\*|[^a-z0-9_\s\(\)\,\+\-\*\/\.])/i',$left)){return false;}
+	if(!preg_match_all('/[a-z_][a-z0-9_]*/i',$left,$m)){return false;}
+	$names=array('null','now','curdate','curtime','sysdate','current_date','current_time','current_timestamp','localtime','localtimestamp',
+		'utc_date','utc_time','utc_timestamp','unix_timestamp','from_unixtime','date','time','timestamp','date_add','date_sub',
+		'adddate','subdate','addtime','subtime','makedate','maketime','last_day','sec_to_time');
+	$units=array('interval','microsecond','second','minute','hour','day','week','month','quarter','year');
+	$found=0;
+	foreach($m[0] as $word){
+		$word=strtolower($word);
+		if(in_array($word,$names)){$found=1;}
+		elseif(!in_array($word,$units)){return false;}
+	}
+	//a plain word such as "date" is text; an expression is one of these or a function call
+	return $found==1 && preg_match('/(\(|^\s*(null|current_date|current_time|current_timestamp|localtime|localtimestamp|utc_date|utc_time|utc_timestamp)\s*$)/i',$left)==1;
+}
+//---------- begin function databaseSqlTagValue ----------
+/**
+* @describe returns the expression inside <sql>...</sql> when it may be run, or a blank string when the value is
+*	just text. Harmless expressions always run. Anything else runs only when nothing the visitor sent
+*	contains an <sql> tag, because then the tag must have been written by code (bug #112)
+* @param val string
+* @return string
+* @usage $sql=databaseSqlTagValue('<sql>hits+1</sql>');
+*/
+function databaseSqlTagValue($val){
+	if(!is_string($val) || !preg_match('/^<sql>(.+)<\/sql>$/i',$val,$m)){return '';}
+	if(databaseIsSafeExpression($m[1])){return $m[1];}
+	if(reqHasSqlTag()){
+		debugValue('An <sql> value was stored as text because the request contains an <sql> tag');
+		return '';
+	}
+	return $m[1];
+}
+//---------- begin function databaseDateValueError ----------
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @describe what is wrong with a value for a date, datetime or time column, or a blank string. Only complains about
+*	values that name a date function without being a known expression: those used to go into the query as is
+*/
+function databaseDateValueError($val,$info){
+	if(!is_string($val)){return '';}
+	if(!in_array($info['_dbtype'],array('date','datetime','time')) && (!isset($info['inputtype']) || $info['inputtype']!='date')){return '';}
+	if(!preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val) || strlen(databaseSqlTagValue($val))){return '';}
+	if(databaseIsSafeExpression($val) || strtotime($val)!==false){return '';}
+	return 'requires a date or time. Code can pass an expression as <sql>...</sql>';
+}
 //---------- begin function addDBRecord--------------------
 /**
 * @describe adds record to table and returns the ID of record added
@@ -6845,20 +6903,21 @@ function addDBRecord($params=array()){
 				$keyfield=$params["{$key}_field"];
 				if(isset($info[$keyfield]['_dbtype']) && strtolower($info[$keyfield]['_dbtype'])=='json'){
 					if(isNum($val)){
-						$json_sets[$keyfield][]="'\$.{$key}',{$val}";
+						$json_sets[$keyfield][$key]=$val+0;
 					}
 					elseif(strtoupper($val)=='NULL'){
 						//do nothing
 					}
 					else{
-						$val=str_replace("'","''",$val);
-						$json_sets[$keyfield][]="'\$.{$key}','{$val}'";
+						$json_sets[$keyfield][$key]=$val;
 					}
 				}
 			}
 			//echo "HERE:{$key}={$val}, keyfield={$keyfield}<br>".printValue($info);exit;
 			continue;
 		}
+		$dateerr=databaseDateValueError($val,$info[$key]);
+		if(strlen($dateerr)){return "addDBRecord Datatype Mismatch: field \"{$key}\" {$dateerr}";}
 		//null check
 		if(!is_array($val) && strlen($val)==0 && preg_match('/not_null/',$info[$key]['_dbflags'])){
 			return 'addDBRecord Datatype Null Error: Field "'.$key.'" cannot be null';
@@ -6882,12 +6941,13 @@ function addDBRecord($params=array()){
 		}
 		array_push($fields,$key);
 		//date field?
-		if(strlen($val) && preg_match('/^<sql>(.+)<\/sql>$/i',$val,$pm)){
-			array_push($vals,$pm[1]);
-			if(isset($upserts[$key])){$upserts[$key]=$pm[1];}
+		$sqlval=databaseSqlTagValue($val);
+		if(strlen($sqlval)){
+			array_push($vals,$sqlval);
+			if(isset($upserts[$key])){$upserts[$key]=$sqlval;}
 		}
 		elseif(($info[$key]['_dbtype'] =='date')){
-			if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+			if(databaseIsSafeExpression($val)){
 				array_push($vals,$val);
 				if(isset($upserts[$key])){$upserts[$key]=$val;}
 			}
@@ -6905,7 +6965,7 @@ function addDBRecord($params=array()){
 			}
 		}
 		elseif(isset($info[$key]['inputtype']) && $info[$key]['inputtype'] =='date'){
-			if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+			if(databaseIsSafeExpression($val)){
 				array_push($vals,$val);
 				if(isset($upserts[$key])){$upserts[$key]=$val;}
 			}
@@ -6930,7 +6990,7 @@ function addDBRecord($params=array()){
 		}
 		elseif($info[$key]['_dbtype'] =='datetime'){
 			unset($dmatch);
-			if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+			if(databaseIsSafeExpression($val)){
 				array_push($vals,$val);
 				if(isset($upserts[$key])){$upserts[$key]=$val;}
 			}
@@ -6953,7 +7013,7 @@ function addDBRecord($params=array()){
 	        }
 		}
 		elseif($info[$key]['_dbtype'] =='time'){
-			if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+			if(databaseIsSafeExpression($val)){
 				array_push($vals,$val);
 				if(isset($upserts[$key])){$upserts[$key]=$val;}
 			}
@@ -7030,7 +7090,7 @@ function addDBRecord($params=array()){
     			foreach($json_sets[$field] as $jkey=>$jval){
     				$json[$jkey]=$jval;
     			}
-    			$vals[$i]="'".json_encode($json,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)."'";
+    			$vals[$i]="'".databaseEscapeString(json_encode($json,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE))."'";
     			unset($json_sets[$field]);
     		}
     	}
@@ -7038,7 +7098,7 @@ function addDBRecord($params=array()){
     if(count($json_sets)){
     	foreach($json_sets as $tfield=>$tvals){
     		$fields[]=$tfield;
-    		$vals[]="'".json_encode($tvals,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)."'";
+    		$vals[]="'".databaseEscapeString(json_encode($tvals,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE))."'";
     	}
     }
     //bug #2: quote real columns (reserved-word names like rank/order/cursor broke the insert)
@@ -8919,6 +8979,7 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 	foreach($params as $key=>$val){
 		//skip keys that begin with a dash
 		if(preg_match('/^\-/',$key)){continue;}
+		$jkey=databaseEscapeString($key);
 		//bug #2: quote a real column (reserved-word names like rank/order/cursor broke the update)
 		$qkey=databaseQuoteColumn($key,$info);
 		//ignore params that do not match a field
@@ -8927,14 +8988,14 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 				$keyfield=$params["{$key}_field"];
 				if(isset($info[$keyfield]['_dbtype']) && strtolower($info[$keyfield]['_dbtype'])=='json'){
 					if(isNum($val)){
-						$json_sets[$keyfield][]="'\$.{$key}',{$val}";
+						$json_sets[$keyfield][]="'\$.{$jkey}',{$val}";
 					}
 					elseif(strtoupper($val)=='NULL'){
-						$json_removes[$keyfield][]="\$.{$key}";
+						$json_removes[$keyfield][]="'\$.{$jkey}'";
 					}
 					else{
-						$val=str_replace("'","''",$val);
-						$json_sets[$keyfield][]="'\$.{$key}','{$val}'";
+						$val=databaseEscapeString($val);
+						$json_sets[$keyfield][]="'\$.{$jkey}','{$val}'";
 					}
 				}
 			}
@@ -8958,21 +9019,23 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 				$json_sets[$tfield][]="'{$jfield}',{$val}";
 			}
 			elseif(strtoupper($val)=='NULL'){
-				$json_removes[$tfield][]=$jfield;
+				$json_removes[$tfield][]="'{$jfield}'";
 			}
 			else{
-				$val=str_replace("'","''",$val);
+				$val=databaseEscapeString($val);
 				$json_sets[$tfield][]="'{$jfield}','{$val}'";
 			}
 		}
-		elseif(!is_array($val) && preg_match('/^<sql>(.+)<\/sql>$/i',$val,$pm)){
-			array_push($updates,"{$qkey}={$pm[1]}");
+		elseif(strlen($sqlval=databaseSqlTagValue($val))){
+			array_push($updates,"{$qkey}={$sqlval}");
 			}
 		else{
+			$dateerr=databaseDateValueError($val,$info[$key]);
+			if(strlen($dateerr)){return "editDBRecord Datatype Mismatch: field \"{$key}\" {$dateerr}";}
 			$noticks=0;
 			if(isset($info[$key.'_size'])){$opts[$field.'_size']=setValue(array($_REQUEST[$field.'_size'],strlen($_REQUEST[$field])));}
 			if(($info[$key]['_dbtype']=='date')){
-				if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+				if(databaseIsSafeExpression($val)){
 					$val=$val;
 	            	$noticks=1;
 				}
@@ -8987,7 +9050,7 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 				}
 			}
 			elseif($info[$key]['_dbtype'] =='time'){
-				if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+				if(databaseIsSafeExpression($val)){
 					$val=$val;
 	            	$noticks=1;
 				}
@@ -9007,7 +9070,7 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 			}
 			elseif($info[$key]['_dbtype'] =='datetime'){
 				unset($dmatch);
-				if(preg_match('/(CURRENT|NOW|DATE|TIME)/i',$val)){
+				if(databaseIsSafeExpression($val)){
 					$val=$val;
 	            	$noticks=1;
 				}
@@ -9050,12 +9113,16 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
 						$val='NULL';
 					}
 				}
+				if(!is_numeric($val) && !preg_match('/^(null|true|false|default)$/i',trim($val)) && !databaseIsSafeExpression($val)){
+					return 'editDBRecord Datatype Mismatch: numeric field "'.$key.'" is type "'.$info[$key]['_dbtype'].'" and requires a numeric value. Code can pass an expression as <sql>...</sql>';
+				}
 				array_push($updates,"{$qkey}=$val");
 			}
 			else{
 				//echo "[{$key}]".printValue($val)."\n".PHP_EOL;
 				if(is_array($val)){$val=implode(':',$val);}
-				$val=databaseEscapeString($val);
+				//a known date expression goes in as is
+				if($noticks!=1){$val=databaseEscapeString($val);}
 				if(strlen($val)==0){
 					if(isset($info[$key]['default'])){
 						$val=$info[$key]['default'];

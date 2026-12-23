@@ -208,12 +208,58 @@ function reqCleanFieldNames($action){
 		}
 		$_REQUEST[$key]=implode(',',$keep);
 	}
+	//json fields arrive as field>attr>attr2 and ADD reads those names straight from the request (bug #113)
+	foreach(array_keys($_REQUEST) as $key){
+		if(strpos((string)$key,'>')!==false && !preg_match($valid,(string)$key)){unset($_REQUEST[$key]);}
+	}
 	if($action=='MULTI_UPDATE'){
 		foreach(array_keys($_REQUEST) as $key){
 			if(preg_match('/^(.+)\_([0-9]+)\_prev$/s',$key,$m) && !preg_match('/^[a-z0-9_]+$/i',$m[1])){unset($_REQUEST[$key]);}
 		}
 	}
 	return true;
+}
+//---------- begin function reqHasSqlTag ----
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @describe true when anything the visitor sent contains an <sql> tag, whole or in part, plain or encoded.
+*	addDBRecord and editDBRecord then treat such tags as text. Looks at the request as it arrived and as it is now,
+*	because page code may have decoded parts of it.
+*/
+function reqHasSqlTag(){
+	static $arrived=null;
+	if($arrived===null){
+		$raw=function_exists('getallheaders')?array_values((array)getallheaders()):array();
+		$raw[]=isset($_SERVER['REQUEST_URI'])?$_SERVER['REQUEST_URI']:'';
+		if(PHP_SAPI!='cli'){$raw[]=(string)@file_get_contents('php://input',false,null,0,8388608);}
+		$arrived=reqFindSqlTag(array($raw,$_GET,$_POST,$_COOKIE,$_FILES));
+	}
+	return $arrived || reqFindSqlTag($_REQUEST);
+}
+//---------- begin function reqFindSqlTag ----
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+*/
+function reqFindSqlTag($val,$depth=0){
+	if(is_array($val)){
+		foreach($val as $k=>$v){
+			if(reqFindSqlTag((string)$k,$depth) || reqFindSqlTag($v,$depth)){return true;}
+		}
+		return false;
+	}
+	if(!is_string($val) || strlen($val) < 4){return false;}
+	if(stripos($val,'<sql')!==false || stripos($val,'</sql')!==false){return true;}
+	if($depth > 3){return false;}
+	$tries=array();
+	if(strpos($val,'%')!==false){$tries[]=rawurldecode($val);}
+	if(strpos($val,'&')!==false){$tries[]=html_entity_decode($val,ENT_QUOTES|ENT_HTML5,'UTF-8');}
+	if(stripos($val,'\\u003c')!==false){$tries[]=str_ireplace('\\u003c','<',$val);}
+	if(strpos($val,'\\')!==false){$tries[]=stripslashes($val);}
+	if(strlen($val)%4==0 && preg_match('/^[a-z0-9\+\/]+\=*$/i',$val)){$tries[]=(string)base64_decode($val,true);}
+	foreach($tries as $try){
+		if($try!==$val && reqFindSqlTag($try,$depth+1)){return true;}
+	}
+	return false;
 }
 //---------- begin function reqStripUserFields ----
 /**

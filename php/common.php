@@ -23617,6 +23617,28 @@ function processInlineFiles(){
 		}
 	}
 }
+//---------- begin function commonSetNestedValue ----------
+/**
+* @describe sets a value inside a nested array, creating the levels in between. Keys are only ever used as
+*	array keys, never as code, so they may come from the request (bug #113)
+* @param arr array
+* @param keys array - path to the value
+* @param val mixed
+* @return array
+* @usage $arr=commonSetNestedValue($arr,array('company','name'),'Acme');
+*/
+function commonSetNestedValue($arr,$keys,$val){
+	if(!is_array($arr)){$arr=array();}
+	if(!count($keys)){$keys=array('');}
+	$ref=&$arr;
+	foreach($keys as $key){
+		if(!is_array($ref)){$ref=array();}
+		$ref=&$ref[$key];
+	}
+	$ref=$val;
+	unset($ref);
+	return $arr;
+}
 //---------- begin function processActions---------------------------------------
 /**
 * @exclude  - this function is for internal use only and thus excluded from the manual
@@ -23873,8 +23895,7 @@ function processActions(){
 						//echo "Field:{$field}, jfield:{$jfield}, fieldval:{$_REQUEST[$field]}<br>".PHP_EOL;
 						//json
 						if($dbtype=='json'){
-							//look for field:attr:attr2... and eval this $field['attr']['attr2']=$v
-							global $_jsonval_;
+							//look for field>attr>attr2... and set $field['attr']['attr2']=$v
 							$jval=array();
 							//echo printValue($_REQUEST['data>company>favicon']);
 							foreach($_REQUEST as $k=>$v){
@@ -23884,13 +23905,8 @@ function processActions(){
 								//echo "----{$k}-<br>";
 								$keys=preg_split('/\>/',$k);
 								array_shift($keys);
-								$keystr=implode("']['",$keys);
-								$_jsonval_=$v;
-								$str="global \$_jsonval_;\$jval['{$keystr}']=\$_jsonval_;";
-								//echo "{$str}<br>";
-								eval($str);
+								$jval=commonSetNestedValue($jval,$keys,$v);
 							}
-							unset($_jsonval_);
 							
 							if(is_array($jval) && count($jval)){
 								if(strlen($jfield)){
@@ -23972,13 +23988,7 @@ function processActions(){
 									$jval=array();
 									$keys=preg_split('/\>/',$field);
 									array_shift($keys);
-									$keystr=implode("']['",$keys);
-									global $_jsonval_;
-									$_jsonval_=$_REQUEST[$field.'_prev'];
-									//echo "jsonval: {$_jsonval_}<br>";
-									$str="global \$_jsonval_;\$jval['{$keystr}']=\$_jsonval_;";
-									//echo "{$str}<br>".PHP_EOL;
-									eval($str);
+									$jval=commonSetNestedValue($jval,$keys,$_REQUEST[$field.'_prev']);
 									if(count($jval)){
 										//echo printValue($jval);
 										foreach($jval as $jk=>$jv){
@@ -24033,13 +24043,7 @@ function processActions(){
 										$jval=array();
 										$keys=preg_split('/\>/',$field);
 										array_shift($keys);
-										$keystr=implode("']['",$keys);
-										global $_jsonval_;
-										$_jsonval_=$_REQUEST[$field.'_prev'];
-										//echo "jsonval: {$_jsonval_}<br>";
-										$str="global \$_jsonval_;\$jval['{$keystr}']=\$_jsonval_;";
-										//echo "{$str}<br>".PHP_EOL;
-										eval($str);
+										$jval=commonSetNestedValue($jval,$keys,$_REQUEST[$field.'_prev']);
 										if(count($jval)){
 											//echo printValue($jval);
 											foreach($jval as $jk=>$jv){
@@ -24362,19 +24366,14 @@ function processActions(){
 						}
 						//json
 						if($info[$field]['_dbtype']=='json'){
-							//look for field:attr:attr2... and eval this $field['attr']['attr2']=$v
-							global $_jsonval_;
+							//look for field>attr>attr2... and set $field['attr']['attr2']=$v
 							$jval=array();
 							foreach($_REQUEST as $k=>$v){
 								if(!stringBeginsWith($k,"{$field}>")){continue;}
 								$keys=preg_split('/\>/',$k);
 								array_shift($keys);
-								$keystr=implode("']['",$keys);
-								$_jsonval_=$v;
-								$str="global \$_jsonval_;\$jval['{$keystr}']=\$_jsonval_;";
-								eval($str);
+								$jval=commonSetNestedValue($jval,$keys,$v);
 							}
-							unset($_jsonval_);
 							if(is_array($jval) && count($jval)){
 								$_REQUEST[$field]=json_encode($jval,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
 							}
