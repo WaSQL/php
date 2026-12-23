@@ -8451,10 +8451,10 @@ function buildDBWhere($params=array()){
 *	));
 */
 function delDBRecord($params=array()){
-	if(isPostgreSQL()){return postgresqlDelDBRecord($table,$fields);}
-	elseif(isSqlite()){return sqliteDelDBRecord($table,$fields);}
-	elseif(isOracle()){return oracleDelDBRecord($table,$fields);}
-	elseif(isMssql()){return mssqlDelDBRecord($table,$fields);}
+	if(isPostgreSQL()){return postgresqlDelDBRecord($params);}
+	elseif(isSqlite()){return sqliteDelDBRecord($params);}
+	elseif(isOracle()){return oracleDelDBRecord($params);}
+	elseif(isMssql()){return mssqlDelDBRecord($params);}
 	$function='delDBRecord';
 	if(!isset($params['-table'])){return 'editDBRecord Error: No table';}
 	if(!isset($params['-where'])){return 'editDBRecord Error: No where';}
@@ -12039,10 +12039,10 @@ function processDBRecords($func_name,$params=array()){
 * @usage $recs=getDBRecords(array('-table'=>$table,'field1'=>$val1...));
 */
 function getDBRecords($params=array()){
-	if(isPostgreSQL()){return postgresqlGetDBRecords($params,$id,$flds);}
-	elseif(isSqlite()){return sqliteGetDBRecords($params,$id,$flds);}
-	elseif(isOracle()){return oracleGetDBRecords($params,$id,$flds);}
-	elseif(isMssql()){return mssqlGetDBRecords($params,$id,$flds);}
+	if(isPostgreSQL()){return postgresqlGetDBRecords($params);}
+	elseif(isSqlite()){return sqliteGetDBRecords($params);}
+	elseif(isOracle()){return oracleGetDBRecords($params);}
+	elseif(isMssql()){return mssqlGetDBRecords($params);}
 	$function='getDBRecords';
 	global $CONFIG;
 	global $databaseCache;
@@ -13686,50 +13686,7 @@ function databaseConnect($host,$user,$pass,$dbname=''){
 function databaseDataType($str){
 	if(isPostgreSQL()){return postgresqlTranslateDataType($str);}
 	elseif(isSqlite()){return sqliteTranslateDataType($str);}
-	elseif(isOracle()){return oracleTranslateDataType($str);}
-	elseif(isMssql()){return mssqlTranslateDataType($str);}
-	//integer, real(8,2), int(8)
-	//PostgreSQL does not have a the same data types as mysql
-	//http://en.wikibooks.org/wiki/Converting_MySQL_to_PostgreSQL
-	$parts=preg_split('/[,()]/',$str);
-	$name=strtolower($parts[0]);
-	if(isSqlite()){
-		switch(strtolower($name)){
-			case 'int':
-			case 'integer':
-			case 'tinyint':
-			case 'smallint':
-			case 'mediumint':
-	        case 'bigint':
-				return 'integer';
-			break;
-	        case 'char':
-			case 'nchar':
-			case 'varchar':
-			case 'nvarchar':
-			case 'text':
-			case 'smalltext':
-	        case 'mediumtext':
-			case 'clob':
-				return 'text';
-			break;
-			case 'real':
-			case 'double':
-			case 'float':
-				return 'real';
-			break;
-			case 'numeric':
-			case 'decimal':
-			case 'boolean':
-			case 'date':
-	        case 'datetime':
-				return 'numeric';
-			break;
-			default:
-				return 'blob';
-			break;
-		}
-	}
+	//the other databases get the type as it was given
 	return $str;
 }
 //---------- begin function
@@ -14285,8 +14242,6 @@ function databaseTables($dbname='',$force=0){
 function databaseVersion(){
 	if(isPostgreSQL()){return postgresqlGetDBVersion();}
 	elseif(isSqlite()){return sqliteGetDBVersion();}
-	elseif(isOracle()){return oracleGetDBVersion();}
-	elseif(isMssql()){return mssqlGetDBVersion();}
 	//Returns an associative array of the current row in the result - supports multiple database types
 	if(isMysqli() || isMysql() || isPostgreSQL()){
 		$recs=getDBRecords(array('-query'=>"select version() as version"));

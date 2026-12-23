@@ -352,6 +352,24 @@ function snowflakeConnectStringAdd($connect,$adds=array()){
 	}
 	return $connect;
 }
+//---------- begin function snowflakeSessionAttributes ----------
+/**
+* @describe connect string attributes for the warehouse, role and schema set on the <database> tag (bug #84)
+* @param $params array - parsed connect params (-dbwarehouse, -dbrole, -dbschema)
+* @return array - only the ones that are set
+* @exclude  - this function is for internal use and thus excluded from the manual
+* @usage $connect=snowflakeConnectStringAdd($connect,snowflakeSessionAttributes($params));
+*/
+function snowflakeSessionAttributes($params=array()){
+	$adds=array();
+	foreach(array('warehouse','role','schema') as $k){
+		$v=isset($params["-db{$k}"])?trim((string)$params["-db{$k}"]):'';
+		//a semicolon would start another attribute
+		if(!commonStrlen($v) || stringContains($v,';')){continue;}
+		$adds[$k]=$v;
+	}
+	return $adds;
+}
 //---------- begin function snowflakeParseConnectParams ----------
 /**
 * @describe parses the params array and checks in the CONFIG if missing
@@ -472,6 +490,12 @@ function snowflakeParseConnectParams($params=array()){
 	else{
 		$params['-dbpass_source']="passed in";
 	}
+	//warehouse, role and schema for the session
+	foreach(array('dbwarehouse','dbrole','dbschema') as $k){
+		if(isset($params["-{$k}"])){continue;}
+		if(isset($CONFIG["{$k}_snowflake"])){$params["-{$k}"]=$CONFIG["{$k}_snowflake"];}
+		elseif(isset($CONFIG["snowflake_{$k}"])){$params["-{$k}"]=$CONFIG["snowflake_{$k}"];}
+	}
 	//dbauth - authenticator. defaults to SNOWFLAKE_JWT whenever a dbcert is in play
 	if(isset($params['-dbcert']) && commonStrlen($params['-dbcert']) && !isset($params['-dbauth'])){
 		$params['-dbauth']='SNOWFLAKE_JWT';
@@ -545,6 +569,11 @@ function snowflakeDBConnect($params=array()){
 		$params['-connect']=$connect_name=snowflakeCertConnectString($params);
 		$dbuser='';
 		$dbpass='';
+	}
+	//without these a query fails with "No active warehouse" unless the snowflake user or the DSN has a default
+	$session=snowflakeSessionAttributes($params);
+	if(count($session)){
+		$params['-connect']=$connect_name=snowflakeConnectStringAdd($connect_name,$session);
 	}
 	//cap the size the driver reports for unsized VARCHAR columns (see snowflakeParseConnectParams)
 	if(isset($params['-default_varchar_size']) && isNum($params['-default_varchar_size']) && (int)$params['-default_varchar_size'] > 0){

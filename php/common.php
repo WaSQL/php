@@ -26375,6 +26375,23 @@ function commonMailSanitizeParams($params){
 	}
 	return $params;
 }
+//---------- begin function commonMailAddressList ----------
+/**
+* @describe turns one or more addresses separated by ; or , into a comma separated list for a mail header.
+*	Keeps names, as in Bob <bob@x.com>, and leaves out anything that is not a valid address
+* @param str string
+* @return string - blank if there is no valid address
+* @usage $list=commonMailAddressList('a@x.com;Bob <bob@x.com>');
+*/
+function commonMailAddressList($str){
+	$list=array();
+	foreach(preg_split('/[\,\;]+/',(string)$str) as $addr){
+		$addr=trim($addr);
+		$email=preg_match('/\<([^\<\>]+)\>$/',$addr,$m)?trim($m[1]):$addr;
+		if(strlen($email) && isEmail($email)){$list[]=$addr;}
+	}
+	return implode(', ',$list);
+}
 //---------- begin function sendMail---------------------------------------
 /**
 * @describe sends an email and returns null on success or the error string
@@ -26429,7 +26446,8 @@ function sendMail($params=array()){
     	}
     //parse the to and from:  Steve Lloyd <slloyd@timequest.org>
     $headers=array();
-    $flds=array('to','from','cc','bcc','reply-to');
+    //reply-to is added once, below
+    $flds=array('to','from','cc','bcc');
     foreach($flds as $fld){
 		if(isset($params[$fld])){
 		    if(preg_match('/(.+?)\<(.+?)\>/',$params[$fld],$ematch)){
@@ -26442,12 +26460,17 @@ function sendMail($params=array()){
     // verify that to and from are valid email addresses
     if(!isEmail($params['to'])){return "sendMail Error - invalid emailaddress: " . $params['to'];}
     if(!isEmail($params['from'])){return "sendMail Error - invalid emailaddress: " . $params['from'];}
-    //add reply-to to the headers
-    if(isset($params['reply-to']) && isEmail($params['reply-to'])){
-		array_push($headers,"Reply-To: {$params['reply-to']}");
-	}
-	else{
-    	array_push($headers,"Reply-To: {$params['from']}");
+    //add exactly one Reply-To header, unless -headers brings its own. More than one breaks RFC 5322 (bug #102)
+    $custom_replyto=0;
+    if(isset($params['-headers']) && is_array($params['-headers'])){
+    	foreach($params['-headers'] as $header){
+    		if(preg_match('/^\s*reply-to\s*\:/i',$header)){$custom_replyto=1;}
+    	}
+    }
+    if($custom_replyto==0){
+    	$replyto=commonMailAddressList(isset($params['reply-to'])?$params['reply-to']:'');
+    	if(!strlen($replyto)){$replyto=$params['from'];}
+		array_push($headers,"Reply-To: {$replyto}");
 	}
     //add X-Mailer with current php verson
     array_push($headers,'X-Mailer: WaSQL On ' . $_SERVER['UNIQUE_HOST']);

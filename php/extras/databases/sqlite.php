@@ -927,7 +927,8 @@ function sqliteParseConnectParams($params=array()){
 		}
 	}
 	//check for user specific
-	if(isUser() && strlen($USER['username'])){
+	//as the main database this runs before user.php is loaded (bug #110)
+	if(isset($USER['_id']) && isset($USER['username']) && strlen($USER['username'])){
 		foreach($params as $k=>$v){
 			if(stringEndsWith($k,"_{$USER['username']}")){
 				$nk=str_replace("_{$USER['username']}",'',$k);
@@ -1131,13 +1132,13 @@ function sqliteDBConnect($params=array()){
 		if(!$dbh_sqlite->createFunction("config_value", "configValue", 1)){
 			debugValue("unable to create config_value function");
 		}
-		if(!$dbh_sqlite->createFunction("user_value", "userValue", 1)){
+		if(!$dbh_sqlite->createFunction("user_value", function($field){return function_exists('userValue')?userValue($field):null;}, 1)){
 			debugValue("unable to create user_value function");
 		}
-		if(!$dbh_sqlite->createFunction("is_user", "isUser", 0)){
+		if(!$dbh_sqlite->createFunction("is_user", function(){return function_exists('isUser') && isUser()?1:0;}, 0)){
 			debugValue("unable to create is_user function");
 		}
-		if(!$dbh_sqlite->createFunction("is_admin", "isAdmin", 0)){
+		if(!$dbh_sqlite->createFunction("is_admin", function(){return function_exists('isAdmin') && isAdmin()?1:0;}, 0)){
 			debugValue("unable to create is_admin function");
 		}
 		if(!$dbh_sqlite->createFunction("verbose_size", "verboseSize", -1)){
@@ -1178,6 +1179,54 @@ function sqliteDBConnect($params=array()){
 		return null;
 
 	}
+}
+//---------- begin function sqliteGetDBVersion ----------
+/**
+* @describe returns the version of the sqlite library
+* @return string
+* @usage $version=sqliteGetDBVersion();
+*/
+function sqliteGetDBVersion(){
+	$v=SQLite3::version();
+	return $v['versionString'];
+}
+//---------- begin function sqliteTranslateDataType ----------
+/**
+* @describe turns a WaSQL data type into one for sqlite. Lengths and date types are kept: sqlite does not
+*	enforce them, but getDBFieldInfo reports them, and forms use that
+* @param str string
+* @return string
+* @usage $type=sqliteTranslateDataType('tinyint(1)'); //integer
+*/
+function sqliteTranslateDataType($str){
+	$str=trim((string)$str);
+	if(!preg_match('/^([a-z0-9_]+)\s*(\([^\)]*\))?(.*)$/is',$str,$m)){return $str;}
+	$len=$m[2];
+	switch(strtolower($m[1])){
+		case 'int':
+		case 'integer':
+		case 'tinyint':
+		case 'smallint':
+		case 'mediumint':
+		case 'bigint':
+			$type='integer';
+		break;
+		case 'tinytext':
+		case 'smalltext':
+		case 'mediumtext':
+		case 'longtext':
+		case 'clob':
+			$type='text';
+		break;
+		case 'float':
+		case 'double':
+			$type='real';
+		break;
+		default:
+			$type=strtolower($m[1]).$len;
+		break;
+	}
+	return $type.$m[3];
 }
 //---------- begin function sqliteIsDBTable ----------
 /**

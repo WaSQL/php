@@ -947,6 +947,8 @@ if (!$ok) {
     {
         // Must stay safe to call when connect() never ran or threw - callers put this in a
         // finally block.
+        // The next connect() starts at the login directory, so forget where this session was (bug #106).
+        $this->cwd = null;
         if ($this->isPs()) {
             if ($this->ps !== null) {
                 try { $this->ps->disconnect(); } catch (\Throwable $e) { /* already gone */ }

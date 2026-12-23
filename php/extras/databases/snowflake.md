@@ -41,7 +41,7 @@ Key-pair (JWT) auth — `dbpass` is not required:
 | `default_varchar_size` | appended to the connect string as `default_varchar_size=N` unless the connect string already names it. Default `16384` (CONFIG fallback `snowflake_default_varchar_size`); `0` leaves the driver default. The driver's own default is 128M chars, which makes every unsized VARCHAR a 512 MB fetch buffer in PHP ODBC → "Allowed memory size … exhausted". Values longer than N may be truncated — raise it for long-text columns |
 | `dbaccount` | Snowflake account name. Falls back to `dbhost` with `.snowflakecomputing.com` stripped |
 | `dbschema` | default schema. Also used by `snowflakeGetDBFieldInfo`/table lookups to filter `table_schema` |
-| `dbwarehouse`, `dbrole` | used by the `snowsql` path and useful documentation for the ODBC DSN |
+| `dbwarehouse`, `dbrole`, `dbschema` | set the session's warehouse, role and schema, on both the ODBC and `snowsql` paths. A value already in the `connect` string wins |
 | `snowsql` | `1` = run queries through the `snowsql` CLI instead of ODBC |
 
 Any attribute can also be **per-user** by suffixing the username (`dbuser_slloyd="…"`) — `snowflakeParseConnectParams` strips the suffix for the logged-in user. `CONFIG` fallbacks exist for every key in both spellings (`dbuser_snowflake` and `snowflake_dbuser`).
