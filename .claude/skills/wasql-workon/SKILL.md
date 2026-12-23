@@ -1,6 +1,6 @@
 ---
 name: wasql-workon
-description: Starts a WaSQL development session with the one-command workon.php/workon.py script. Trigger on the literal phrases "work on {alias} [page]" (a PostEdit-mirrored live site — resolve {alias} against postedit.xml's alias list, exactly as typed, not by pattern-matching wording) and "work on wasql [page]" (local WaSQL core/framework dev on localhost/php/admin.php, no PostEdit watcher — the deliberate exception to CLAUDE.md's never-modify-core rule), either optionally suffixed "using {browser}" (chrome/firefox/edge). Also trigger on "review wasql bugs" (runs workon wasql bugs --browse). Do NOT trigger just because the word "localhost" appears — "work on localhost" is a real PostEdit alias, distinct from "work on wasql". Not for generic "start/run/screenshot the app" requests outside WaSQL sessions — that's the separate "run" skill.
+description: Starts a WaSQL development session with the one-command workon.php/workon.py script. Trigger on the literal phrases "work on {alias} [page]" (a PostEdit-mirrored live site — resolve {alias} against postedit.xml's alias list, exactly as typed, not by pattern-matching wording) and "work on wasql [page]" (local WaSQL core/framework dev on localhost/php/admin.php, no PostEdit watcher — the deliberate exception to CLAUDE.md's never-modify-core rule), either optionally suffixed "using {browser}" (chrome/firefox/edge). Also trigger on "review wasql bugs" (lists the open core bugs with wbugs.py). Do NOT trigger just because the word "localhost" appears — "work on localhost" is a real PostEdit alias, distinct from "work on wasql". Not for generic "start/run/screenshot the app" requests outside WaSQL sessions — that's the separate "run" skill.
 ---
 
 # WaSQL session startup (workon)
@@ -37,7 +37,7 @@ After the startup command, look for `D:\wasql\LOCAL\{alias}.md`, then `D:\wasql\
 
 **"work on wasql"** → local WaSQL framework development. Site = `http://localhost/php/admin.php`. Edit core/framework files directly in the repo (`php/`, `php/extras/**`, `wfiles/`, …) — no PostEdit, no watcher, no DB sync; saving a repo file changes what localhost serves immediately. This is the deliberate exception to "never modify core files": here you ARE the framework developer, but changes still affect every site built on WaSQL, so change with care.
 
-**"review wasql bugs"** → a "work on wasql" session. Run `php workon.php wasql bugs --browse` (or the `.py` equivalent) to launch localhost at `/bugs`, and in the same turn review the open bugs (`curl http://localhost/bugs/json` is the cheapest read) so you're ready to start fixing them. Don't screenshot unless asked — the browser launch is the act.
+**"review wasql bugs"** → a "work on wasql" session. In the same turn run `python wbugs.py list` (the tracker is https://bugs.wasql.us; key in `LOCAL/bugs.apikey`), then `python wbugs.py show N` for each open bug, so you're ready to start fixing them. No browser launch needed.
 
 ## Deeper reference
 - **`workon.md`** — every flag (`--no-watcher`, `--filter`, `--reshoot`, `--width`, `--port`, Firefox's `--ff-*` flags, …), the full browser-choice precedence chain, gotchas (wamcp db_id ≠ alias, tab-memory behavior, the `tail`/`head` hang fix, missing-permission troubleshooting), and the manual fallback if the script itself fails.

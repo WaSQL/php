@@ -3,7 +3,7 @@
 Core-level traps hit while building and running the dexPDQ prod site (bd-dis-pdqprd01) through go-live, 2026-11.
 
 - **Scope:** behaviour of shared WaSQL core and tooling (php/, wamcp, dasql/sqlprompt, PostEdit, wacss), not site code.
-- **Tracker:** the "Tracker" column points at `wasql_bugs.db` (the `/bugs` page). "—" means not recorded there. Record a real defect in the tracker, not in this file.
+- **Tracker:** the "Tracker" column points at bugs.wasql.us (`python wbugs.py show N`). "—" means not recorded there. Record a real defect in the tracker, not in this file.
 - **Related docs:** the always-loaded rules are in `CLAUDE.md`, and the per-feature detail is in `wasql_reference.md`.
 
 ## Data access and connections

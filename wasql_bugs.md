@@ -1,18 +1,9 @@
-# WaSQL core bugs — moved to a database
+# WaSQL core bugs — moved to bugs.wasql.us
 
-This list now lives in **`wasql_bugs.db`** (SQLite, repo root) and is managed through
-the **`/bugs`** page on localhost — a dashboard + checklist with add / update / mark-fixed
-/ won't-fix actions.
+The list lives at **https://bugs.wasql.us**. From this repo use `python wbugs.py` (`--help` lists the
+commands). It needs an admin's API key in `LOCAL/bugs.apikey`. Do **not** add bugs to this file.
 
-- **Read / triage:** open `http://localhost/bugs` (or `GET http://localhost/bugs/json`
-  for the raw rows).
-- **Add or change a bug:** use the `/bugs` page. Do **not** append to this file.
-- **Rebuild the db from scratch** (wipes edits): `python python/build_bugs_db.py --force`
-  — the seed script that created `wasql_bugs.db` from this file's old contents.
-
-Everything that was written here through 2026-08-18 (5 open bugs — 1, 2, 3, 7, 9 — plus
-the fixed history back to 2026-07-28) was migrated into `wasql_bugs.db` on 2026-08-26,
-one row per bug.
+All 111 bugs were copied from `wasql_bugs.db` on 2026-12-23 with their numbers unchanged.
 
 ## Still true, and worth keeping in front of you before fixing anything
 
@@ -25,6 +16,4 @@ one row per bug.
   bundle.
 - Re-grep line numbers before editing — the working copy moves on.
 
-Severity key: **A** = silently produces a wrong/broken result with no error anywhere.
-**B** = throws or breaks only in a specific configuration. **C** = wart, works but
-surprises whoever hits it.
+Severity: the old letters became A = high, B = medium, C and D = low.
