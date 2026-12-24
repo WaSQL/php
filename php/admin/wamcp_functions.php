@@ -33,11 +33,8 @@ function wamcpLoadDasqlSections() {
             'dbhost'      => $base,
             'db'          => $db,
             'dbname'      => $db !== '' ? $db : $name,
-            'authkey'     => isset($vals['authkey'])  ? trim($vals['authkey'])  : '',
-            'apikey'      => isset($vals['apikey'])   ? trim($vals['apikey'])   : '',
-            'tauthkey'    => isset($vals['tauthkey']) ? trim($vals['tauthkey']) : '',
-            'username'    => isset($vals['username']) ? trim($vals['username']) : '',
-            'password'    => isset($vals['password']) ? trim($vals['password']) : '',
+            'aikey'       => isset($vals['aikey']) ? trim($vals['aikey']) : '',
+            'insecure'    => isset($vals['insecure']) && in_array(strtolower(trim($vals['insecure'])), array('true', '1', 'yes', 'on')),
             'displayname' => isset($vals['displayname']) ? trim($vals['displayname']) : $name,
         );
     }
@@ -52,66 +49,65 @@ function wamcpGetDasqlSection($db_id) {
     return isset($sections[$lk]) ? $sections[$lk] : null;
 }
 
-// Runs SQL against a remote WaSQL host the same way dasql.py does: POST to
-// {base_url}/php/admin.php with func=sql. $format='json' returns an array of
-// row objects; any other format returns the raw response body (used for ddl).
-function wamcpRemoteSql($conf, $sql, $format = 'json') {
-    $url = rtrim($conf['base_url'], '/') . '/php/admin.php';
-    $params = array(
-        'db'                  => $conf['db'],
-        'func'                => 'sql',
-        'format'              => $format,
-        'offset'              => 0,
-        '_menu'               => 'sqlprompt',
-        'AjaxRequestUniqueId' => 'wamcp',
-        // double every backslash and say so (bug #71): older cores always stripslashes() sql_full,
-        // newer cores only when bs_escaped=1 - either way the remote sees exactly this SQL
-        'bs_escaped'          => 1,
-        'sql_full'            => str_replace('\\', '\\\\', $sql),
-        '-nossl'              => 1,
-        '-follow'             => 1,
-        '-timeout'            => 120,
-    );
-    // Auth — same precedence dasql.py uses (dasql.py:410-429).
-    if (!empty($conf['apikey']) && !empty($conf['username'])) {
-        $params['apikey']   = $conf['apikey'];
-        $params['username'] = $conf['username'];   // postURL turns these into WaSQL headers
-    } elseif (!empty($conf['authkey'])) {
-        $params['_auth'] = $conf['authkey'];        // postURL sends WaSQL-Auth header
-    } elseif (!empty($conf['tauthkey'])) {
-        $params['_tauth'] = $conf['tauthkey'];
-    } elseif (!empty($conf['username']) && !empty($conf['password'])) {
-        $params['_login']   = 1;
-        $params['username'] = $conf['username'];
-        $params['password'] = $conf['password'];
+/**
+ * Runs read-only SQL on a remote WaSQL server through its php/aisql.php, with the section's aikey. There is no
+ * fallback to the admin key: a section without an aikey is refused.
+ * @param array $conf - from wamcpLoadDasqlSections
+ * @param string $sql
+ * @param int $timeout - seconds
+ * @return array - rows, error
+ * @usage $run = wamcpRemoteSql($conf, 'select 1', 120);
+ */
+function wamcpRemoteSql($conf, $sql, $timeout = 120) {
+    $fail = function ($error) { return array('rows' => array(), 'error' => $error); };
+    if ($conf['aikey'] === '') {
+        return $fail("[{$conf['id']}] in dasql.ini has no aikey. Copy the read-only key from the DaSQL page of {$conf['base_url']}.");
     }
-    $res  = postURL($url, $params);
-    if (!empty($res['error'])) {
-        throw new Exception("daSQL remote error: {$res['error']}");
+    if (!preg_match('/^https:/i', $conf['base_url']) && !preg_match('/^http:\/\/(localhost|127\.0\.0\.1)([:\/]|$)/i', $conf['base_url'])) {
+        return $fail("[{$conf['id']}] base_url must use https");
     }
-    $body = isset($res['body']) ? trim($res['body']) : '';
-    $body = preg_replace('/^\xEF\xBB\xBF/', '', $body);   // strip BOM if present
-    if ($format !== 'json') {
-        return $body;
-    }
-    $data = json_decode($body, true);
-    // Success returns an array of rows. "No results" returns a JSON-encoded
-    // string wrapper ("{\"result\":\"no results\"}"), which decodes to a
-    // non-list — treat anything that isn't a list of rows as empty.
-    if (is_array($data) && (empty($data) || isset($data[0]))) {
-        return $data;
-    }
-    return array();
+    $opts = array('-timeout' => $timeout + 15);
+    if ($conf['insecure']) $opts['-nossl'] = 1;
+    $post = postJSON($conf['base_url'] . '/php/aisql.php',
+        json_encode(array('aikey' => $conf['aikey'], 'db' => $conf['db'], 'sql' => $sql, 'timeout' => $timeout)), $opts);
+    if (!empty($post['error'])) return $fail("{$conf['base_url']}: {$post['error']}");
+    $code = isset($post['curl_info']['http_code']) ? (int)$post['curl_info']['http_code'] : 0;
+    if ($code == 404) return $fail("{$conf['base_url']} does not have php/aisql.php yet. Update WaSQL on that server.");
+    $data = json_decode(isset($post['body']) ? trim($post['body']) : '', true);
+    if (!is_array($data) || !isset($data['ok'])) return $fail("{$conf['base_url']} did not send a usable answer (HTTP {$code})");
+    if (!$data['ok']) return $fail((string)$data['error']);
+    return array('rows' => $data['rows'], 'error' => '');
 }
 
-// Central query path for every wamcp tool: route dasql databases to the remote
-// WaSQL host, everything else through the local WaSQL DB layer.
-function wamcpQueryRows($db_id, $sql) {
+/**
+ * The one path every wamcp tool uses to reach a database. Read-only for local and remote connections alike.
+ * @param string $db_id
+ * @param string $sql
+ * @param int $timeout - seconds, 0 = the connection's default
+ * @return array - rows, error
+ * @usage $run = wamcpRun($db_id, 'select 1');
+ */
+function wamcpRun($db_id, $sql, $timeout = 0) {
     $db = wamcpGetDatabase($db_id);
-    if ($db && isset($db['dbtype']) && strtolower($db['dbtype']) === 'dasql') {
-        return wamcpRemoteSql($db, $sql, 'json');
-    }
-    return dbQueryResults($db_id, $sql);
+    if (!$db) return array('rows' => array(), 'error' => "Database '{$db_id}' not found or is excluded from WaMCP.");
+    if ($timeout <= 0) $timeout = wamcpQueryTimeoutDefault($db_id);
+    if (isset($db['dbtype']) && strtolower($db['dbtype']) === 'dasql') return wamcpRemoteSql($db, $sql, $timeout);
+    loadExtras('aisql');
+    return aisqlRun($db_id, $sql, $timeout);
+}
+
+/**
+ * wamcpRun() for tools that only want rows.
+ * @param string $db_id
+ * @param string $sql
+ * @return array
+ * @throws Exception with the reason when the query failed or was refused
+ * @usage $rows = wamcpQueryRows($db_id, 'tables');
+ */
+function wamcpQueryRows($db_id, $sql) {
+    $run = wamcpRun($db_id, $sql);
+    if (strlen($run['error'])) throw new Exception($run['error']);
+    return $run['rows'];
 }
 
 // ── MCP Request Router ────────────────────────────────────────────────────────
@@ -152,7 +148,11 @@ function wamcpHandleMcpRequest($request, $db_id) {
         case 'tools/call':
             $name   = isset($params['name'])      ? $params['name']      : '';
             $args   = isset($params['arguments']) ? $params['arguments'] : array();
-            $result = wamcpDispatchTool($name, $args, $db_id);
+            try {
+                $result = wamcpDispatchTool($name, $args, $db_id);
+            } catch (Exception $e) {
+                $result = wamcpToolError($e->getMessage());
+            }
             wamcpLog("MCP tools/call db={$db_id} tool={$name}", array(
                 'args_chars'   => commonStrlen(json_encode($args)),
                 'result_chars' => commonStrlen(json_encode($result)),
@@ -175,10 +175,11 @@ function wamcpHandleMcpRequest($request, $db_id) {
 // surface this to the model as standing guidance before any tool is called.
 function wamcpInstructions() {
     return "db_id is required on every tool call that accepts it (query, schema, "
-         . "pagesrc, addpage, tables, fields, ddl, indexes, getdb) — call `databases` once "
+         . "pagesrc, tables, fields, ddl, indexes, getdb) — call `databases` once "
          . "to look up ids, then pass db_id on every subsequent call. There is no "
          . "server-side 'active database'; omitting db_id returns an error rather "
-         . "than guessing which database you meant.";
+         . "than guessing which database you meant. Everything here is read-only. Pages are "
+         . "created with workon.php --new-page and changed through their PostEdit files.";
 }
 
 // ── Tool Registry ─────────────────────────────────────────────────────────────
@@ -299,19 +300,6 @@ function wamcpGetToolsList() {
             )
         ),
         array(
-            'name'        => 'addpage',
-            'description' => 'Insert a new stub _pages record — just name and (optionally) template_id/permalink; body/controller/functions/js/css are seeded with the same starter content the admin "Add New" page screen prefills (a <view:default>/<view:login> body, an isUser()-gated controller stub, empty functions, placeholder css/js). Fails if a page with that name already exists (name is unique). Follow up with pagesrc/query to fill in the page fields.',
-            'inputSchema' => array(
-                'type'       => 'object',
-                'properties' => array(
-                    'page'        => array('type' => 'string',  'description' => 'Name for the new _pages record (_pages.name) — this becomes its URL route, e.g. "llms" or "blog/archive". Must not already exist.'),
-                    'template_id' => array('type' => 'integer', 'description' => 'Optional: _pages._template — which _templates record wraps this page. Defaults to 1.'),
-                    'permalink'   => array('type' => 'string',  'description' => 'Optional: _pages.permalink — an alternate live URL route for this page (e.g. "sitemap.xml"). Defaults to empty.')
-                ),
-                'required'   => array('page')
-            )
-        ),
-        array(
             'name'        => 'website_grade',
             'description' => 'Crawl a live website and run the SEO / AEO / GEO grader (same engine as the Website Checker admin page), returning its "Fix with AI" prompt: overall grade plus every failed check (SEO, Open Graph/Twitter, AEO/GEO, Misc) with the affected page, example element, and suggested fix. Grades any public URL — not tied to a WaSQL database, so db_id is not used.',
             'inputSchema' => array(
@@ -418,14 +406,6 @@ function wamcpDispatchTool($name, $args, $db_id) {
                 isset($args['maxchars']) ? (int)$args['maxchars'] : 4000,
                 !empty($args['all'])
             );
-        case 'addpage':
-            $page = isset($args['page']) ? $args['page'] : '';
-            if ($page === '') return wamcpToolError('page is required');
-            return wamcpToolAddPage(
-                $db_id, $page,
-                isset($args['template_id']) ? $args['template_id'] : 1,
-                isset($args['permalink']) ? $args['permalink'] : ''
-            );
         default:
             return wamcpToolError("Unknown tool: {$name}");
     }
@@ -529,12 +509,8 @@ INST;
 }
 
 function wamcpToolDdl($db_id, $tablename) {
-    $db = wamcpGetDatabase($db_id);
-    if ($db && isset($db['dbtype']) && strtolower($db['dbtype']) === 'dasql') {
-        $ddl = trim((string)wamcpRemoteSql($db, "ddl {$tablename}", 'dos'));
-    } else {
-        $ddl = dbGetTableDDL($db_id, $tablename);
-    }
+    $rows = wamcpQueryRows($db_id, "ddl {$tablename}");
+    $ddl = isset($rows[0]['ddl']) ? trim($rows[0]['ddl']) : '';
     return wamcpToolText("```sql\n{$ddl}\n```");
 }
 
@@ -561,54 +537,6 @@ function wamcpToolFields($db_id, $tablename, $filter) {
 }
 
 
-function wamcpToolRunningQueries($db_id) {
-    $sql  = "SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, LEFT(INFO,200) AS query_preview
-             FROM information_schema.PROCESSLIST
-             WHERE COMMAND != 'Sleep'
-             ORDER BY TIME DESC";
-    $rows = dbQueryResults($db_id, $sql);
-    if (!is_array($rows)) return wamcpToolError('Could not retrieve running queries');
-    return wamcpToolText(wamcpToMarkdownTable($rows));
-}
-
-function wamcpToolSessions($db_id) {
-    $sql  = "SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, LEFT(INFO,100) AS query_preview
-             FROM information_schema.PROCESSLIST
-             ORDER BY TIME DESC";
-    $rows = dbQueryResults($db_id, $sql);
-    if (!is_array($rows)) return wamcpToolError('Could not retrieve sessions');
-    return wamcpToolText(wamcpToMarkdownTable($rows));
-}
-
-function wamcpToolTableLocks($db_id) {
-    $sql  = "SELECT r.trx_id AS waiting_trx, r.trx_mysql_thread_id AS waiting_thread,
-                    LEFT(r.trx_query,100) AS waiting_query,
-                    b.trx_id AS blocking_trx, b.trx_mysql_thread_id AS blocking_thread,
-                    LEFT(b.trx_query,100) AS blocking_query
-             FROM information_schema.INNODB_TRX b
-             JOIN information_schema.INNODB_TRX r
-               ON r.trx_wait_started IS NOT NULL AND b.trx_id != r.trx_id";
-    $rows = dbQueryResults($db_id, $sql);
-    if (!is_array($rows)) {
-        $rows = dbQueryResults($db_id, "SHOW OPEN TABLES WHERE In_use > 0");
-    }
-    if (!is_array($rows)) return wamcpToolError('Could not retrieve table locks');
-    if (empty($rows)) return wamcpToolText('No table locks detected.');
-    return wamcpToolText(wamcpToMarkdownTable($rows));
-}
-
-function wamcpToolViews($db_id, $dbname, $filter = '') {
-    $filterClause = $filter ? " AND TABLE_NAME LIKE " . wamcpQ('%' . $filter . '%') : '';
-    $sql  = "SELECT TABLE_NAME, IS_UPDATABLE, DEFINER, SECURITY_TYPE,
-                    LEFT(VIEW_DEFINITION,300) AS definition_preview
-             FROM information_schema.VIEWS
-             WHERE TABLE_SCHEMA = " . wamcpQ($dbname) . $filterClause . "
-             ORDER BY TABLE_NAME";
-    $rows = dbQueryResults($db_id, $sql);
-    if (!is_array($rows)) return wamcpToolError('Could not retrieve views');
-    return wamcpToolText(wamcpToMarkdownTable($rows));
-}
-
 function wamcpToolIndexes($db_id, $tablename, $filter = '') {
     $rows = wamcpQueryRows($db_id, "idx {$tablename}");
     if (!is_array($rows)) return wamcpToolError("Could not retrieve indexes for '{$tablename}'");
@@ -618,19 +546,6 @@ function wamcpToolIndexes($db_id, $tablename, $filter = '') {
         });
     }
     return wamcpToolText(wamcpToMarkdownTable(array_values($rows)));
-}
-
-function wamcpToolRoutines($db_id, $dbname, $type, $filter = '') {
-    $filterClause = $filter ? " AND ROUTINE_NAME LIKE " . wamcpQ('%' . $filter . '%') : '';
-    $sql  = "SELECT ROUTINE_NAME, DATA_TYPE AS return_type, SECURITY_TYPE, DEFINER,
-                    LEFT(ROUTINE_DEFINITION,300) AS body_preview
-             FROM information_schema.ROUTINES
-             WHERE ROUTINE_SCHEMA = " . wamcpQ($dbname) . "
-               AND ROUTINE_TYPE = " . wamcpQ($type) . $filterClause . "
-             ORDER BY ROUTINE_NAME";
-    $rows = dbQueryResults($db_id, $sql);
-    if (!is_array($rows)) return wamcpToolError("Could not retrieve {$type}s");
-    return wamcpToolText(wamcpToMarkdownTable($rows));
 }
 
 function wamcpToolDatabases($dbtype = '', $filter = '') {
@@ -703,56 +618,6 @@ function wamcpQueryTimeoutDefault($db_id) {
 }
 
 /**
- * Runs a read-only query with a SERVER-SIDE statement timeout, so a query the MCP client gave up on does not
- * keep running on the database (it once blocked a purge on prod PDQ). Postgres: "SET statement_timeout = N; "
- * prepended in the same pg_query call (the engine closes its connection after every call). MySQL: an optimizer hint
- * /*+ MAX_EXECUTION_TIME(ms) * / on a leading SELECT. MariaDB: SET STATEMENT max_statement_time=N FOR ...
- * Other engines run unchanged.
- * @param string $db_id
- * @param string $sql
- * @param int $timeout - seconds
- * @return array - ['rows'=>array|string, 'error'=>string]
- * @usage $result = wamcpQueryRowsTimed($db_id, $sql, 120);
- */
-function wamcpQueryRowsTimed($db_id, $sql, $timeout) {
-    global $DATABASE;
-    $db   = wamcpGetDatabase($db_id);
-    $type = is_array($db) && isset($db['dbtype']) ? strtolower($db['dbtype']) : '';
-    $ms   = max(1, (int)$timeout) * 1000;
-    if (in_array($type, array('postgres', 'postgresql'))) {
-        // same pg_query call as the query: the engine opens and pg_close()s a connection per call, so a separate
-        // SET would land on a different session. pg_query runs both and returns the last result; the setting
-        // dies with the connection, so there is nothing to reset. SELECT/WITH/EXPLAIN only (not SHOW/shortcuts).
-        if (preg_match('/^\s*(SELECT|WITH|EXPLAIN)\b/i', $sql)) {
-            $sql = "SET statement_timeout = {$ms}; " . ltrim($sql);
-        }
-    }
-    elseif (in_array($type, array('mysql', 'mysqli'))) {
-        $ver = dbQueryResults($db_id, 'SELECT VERSION() AS v');
-        $ver = (is_array($ver) && isset($ver[0]['v'])) ? $ver[0]['v'] : '';
-        if (stripos($ver, 'mariadb') !== false) {
-            if (preg_match('/^\s*(SELECT|WITH)\b/i', $sql)) {
-                $sql = 'SET STATEMENT max_statement_time=' . (int)$timeout . ' FOR ' . ltrim($sql);
-            }
-        }
-        elseif (strlen($ver)) {
-            $sql = preg_replace('/^\s*SELECT\b/i', 'SELECT /*+ MAX_EXECUTION_TIME(' . $ms . ') */', $sql, 1);
-        }
-    }
-    // clear the last-query record so dbLastError() can only report THIS query's error
-    unset($DATABASE['_last_'], $DATABASE['_lastquery']);
-    $error = '';
-    $rows  = wamcpQueryRows($db_id, $sql);
-    if (is_string($rows)) {
-        $error = $rows;
-    }
-    elseif (!is_array($rows) || empty($rows)) {
-        $error = function_exists('dbLastError') ? (string) dbLastError() : '';
-    }
-    return array('rows' => $rows, 'error' => $error);
-}
-
-/**
  * Formats the time since $started (a microtime(true) value) for tool output: "850 ms" or "12.4 s".
  * @param float $started
  * @return string
@@ -764,11 +629,6 @@ function wamcpElapsed($started) {
 }
 
 function wamcpToolQuery($db_id, $sql, $maxrows = 50, $maxchars = 4000, $maxcell = 2000, $all = false, $timeout = 0) {
-    $keyword = strtoupper(preg_match('/^\s*(\w+)/', $sql, $m) ? $m[1] : '');
-    $allowed = array('SELECT', 'SHOW', 'EXPLAIN', 'WITH', 'DESCRIBE', 'DESC');
-    if (!in_array($keyword, $allowed)) {
-        return wamcpToolError('Only read-only queries are permitted (SELECT, SHOW, EXPLAIN, DESCRIBE, WITH).');
-    }
     if ($maxrows <= 0)  $maxrows  = 50;
     if ($maxchars <= 0) $maxchars = 4000;
     if ($maxcell <= 0)  $maxcell  = 2000;
@@ -776,7 +636,7 @@ function wamcpToolQuery($db_id, $sql, $maxrows = 50, $maxchars = 4000, $maxcell 
     try {
         $timeout = $timeout > 0 ? $timeout : wamcpQueryTimeoutDefault($db_id);
         $started = microtime(true);
-        $result  = wamcpQueryRowsTimed($db_id, $sql, $timeout);
+        $result  = wamcpRun($db_id, $sql, $timeout);
         $rows    = $result['rows'];
         $elapsed = wamcpElapsed($started);
         // a failed db* SELECT returns an empty array, the same as "0 rows" - check the driver error
@@ -934,98 +794,6 @@ function wamcpToolPagesrc($db_id, $page, $field, $grep = '', $lines = '', $maxch
              . "\n\n_Truncated: {$fullLen} chars total. Use grep/lines to target a section, raise maxchars, or pass all:true._";
     }
     return wamcpToolText($out);
-}
-
-// Insert a stub _pages record — the one write wamcp exposes, deliberately narrow:
-// only name and _template are ever caller-supplied. Everything else is seeded
-// with the exact same starter content the admin "Add New" _pages screen prefills
-// (adminDefaultPageValues() in php/admin.php: a <view:default>/<view:login> body,
-// an isUser()-gated controller stub, empty functions, placeholder css/js) — reused
-// live rather than copied, so this stays in sync if that starter content changes.
-// name carries a UNIQUE index, so this double-checks for a collision before
-// inserting rather than surfacing a raw duplicate-key error. Local connections
-// reuse dbAddRecord() (the cross-connection twin of addDBRecord — same
-// audit-column/id-or-error-string behavior); dasql remote sites have no such
-// call, so we build the INSERT ourselves and verify it landed with a follow-up
-// SELECT (wamcpRemoteSql's non-JSON write response can't be trusted to say
-// whether the write actually succeeded).
-function wamcpToolAddPage($db_id, $name, $template_id = 1, $permalink = '') {
-    $name = trim($name);
-    if ($name === '') return wamcpToolError('page name is required.');
-    if (commonStrlen($name) > 50) return wamcpToolError('page name must be 50 characters or less (_pages.name is varchar(50)).');
-    if ($template_id === '' || $template_id === null) $template_id = 1;
-    if (!is_numeric($template_id)) return wamcpToolError('template_id must be numeric.');
-    $template_id = (int)$template_id;
-    $permalink = trim((string)$permalink);
-    if (commonStrlen($permalink) > 255) return wamcpToolError('permalink must be 255 characters or less (_pages.permalink is varchar(255)).');
-
-    try {
-        $existing = wamcpQueryRows($db_id, 'SELECT _id FROM _pages WHERE name = ' . wamcpQ($name));
-    } catch (Exception $e) {
-        return wamcpToolError($e->getMessage());
-    }
-    if (is_array($existing) && !empty($existing)) {
-        $existingId = reset($existing[0]);
-        return wamcpToolError("A _pages record named '{$name}' already exists (id {$existingId}).");
-    }
-
-    $savedRequest = $_REQUEST;
-    adminDefaultPageValues();
-    $stub = array(
-        'body'       => $_REQUEST['body'],
-        'controller' => $_REQUEST['controller'],
-        'functions'  => $_REQUEST['functions'],
-        'css'        => $_REQUEST['css'],
-        'js'         => $_REQUEST['js'],
-    );
-    $_REQUEST = $savedRequest;
-
-    $db = wamcpGetDatabase($db_id);
-    if ($db && isset($db['dbtype']) && strtolower($db['dbtype']) === 'dasql') {
-        $sql = "INSERT INTO _pages (name, title, _template, permalink, body, controller, functions, css, js, _cuser, _cdate) VALUES ("
-             . wamcpQ($name) . ", " . wamcpQ($name) . ", {$template_id}, " . wamcpQ($permalink) . ", "
-             . wamcpQ($stub['body']) . ", " . wamcpQ($stub['controller']) . ", "
-             . wamcpQ($stub['functions']) . ", " . wamcpQ($stub['css']) . ", " . wamcpQ($stub['js'])
-             . ", 0, CURRENT_TIMESTAMP)";
-        try {
-            wamcpRemoteSql($db, $sql, 'raw');
-            $check = wamcpQueryRows($db_id, 'SELECT _id FROM _pages WHERE name = ' . wamcpQ($name));
-        } catch (Exception $e) {
-            return wamcpToolError($e->getMessage());
-        }
-        if (!is_array($check) || empty($check)) {
-            return wamcpToolError("Insert did not appear to succeed — no _pages record found for '{$name}' afterward.");
-        }
-        $newId = reset($check[0]);
-    } else {
-        // NOTE: do NOT use dbAddRecord() here — it routes to core addDBRecord(), which
-        // writes through the *default* connection and ignores the named db_id for
-        // mysqli entries (rows landed in the wrong database). dbExecuteSQL() goes
-        // through mysqlExecuteSQL() which honors the named connection.
-        $sql = "INSERT INTO _pages (name, title, _template, permalink, body, controller, functions, css, js, _cuser, _cdate) VALUES ("
-             . wamcpQ($name) . ", " . wamcpQ($name) . ", {$template_id}, " . wamcpQ($permalink) . ", "
-             . wamcpQ($stub['body']) . ", " . wamcpQ($stub['controller']) . ", "
-             . wamcpQ($stub['functions']) . ", " . wamcpQ($stub['css']) . ", " . wamcpQ($stub['js'])
-             . ", 0, CURRENT_TIMESTAMP)";
-        $res = dbExecuteSQL($db_id, $sql);
-        if (is_string($res) && strlen($res)) {
-            return wamcpToolError($res);
-        }
-        try {
-            $check = wamcpQueryRows($db_id, 'SELECT _id FROM _pages WHERE name = ' . wamcpQ($name));
-        } catch (Exception $e) {
-            return wamcpToolError($e->getMessage());
-        }
-        if (!is_array($check) || empty($check)) {
-            return wamcpToolError("Insert did not appear to succeed — no _pages record found for '{$name}' afterward.");
-        }
-        $newId = reset($check[0]);
-    }
-
-    $permalinkNote = $permalink !== '' ? ", permalink '{$permalink}'" : '';
-    return wamcpToolText("Created _pages stub: id {$newId}, name '{$name}', template {$template_id}{$permalinkNote}.\n\n"
-        . "body/controller/functions/css/js were seeded with the same starter content the admin \"Add New\" page screen uses. "
-        . "Use pagesrc to read it back, or query to customize the page fields.");
 }
 
 // Crawls a live URL and returns the same "Fix with AI" prompt shown on the

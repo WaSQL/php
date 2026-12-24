@@ -1,408 +1,192 @@
-import sys
+#!/usr/bin/env python3
+"""dasql.py - run SQL on any database a WaSQL server can reach. It sends SQL and nothing else.
+
+    python3 dasql.py mydb "select count(*) from orders"
+    python3 dasql.py mydb select count(*) from orders
+    python3 dasql.py path/to/mydb.sql                     (the whole file)
+    echo "select 1" | python3 dasql.py mydb
+    python3 dasql.py FILENAME DIRNAME QUERY               (how the editors call it)
+
+The name picks the [section] of dasql.ini beside this program: "mydb" and "mydb.sql" both mean [mydb]. When there is
+no such section, the directory name is tried. QUERY can be SQL, a shortcut name, or a file holding the SQL.
+See README.md. Exit codes: 0 sent, 1 timeout or usage, 2 redirects, 3 HTTP, 4 connection or certificate.
+"""
+import configparser
 import os
+import sys
+
 import requests
 import urllib3
-import configparser
-from chardet import detect  # For encoding detection
-import subprocess
-import tempfile
-import json
-import re
-import csv
-import markdown
-import codecs
-from requests.packages import urllib3
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-#import the daSQL functions so we can call them as df.{function_name}
-import dasql_functions as df
+
+#the first word has to be one of these: SQL, or a command the WaSQL SQL prompt answers
+WORDS = set("""select insert update delete with replace merge create alter drop truncate rename grant revoke comment
+explain analyze describe desc show use set reset call execute exec do declare fetch copy load import export lock unlock
+unload begin start commit rollback savepoint release end reindex pragma vacuum refresh checkpoint optimize
+running running_queries fld fields idx indexes ddl tables views help commands history db versions grade cal sessions kill
+uptime memory mem server processes df drives top os ps""".split())
 
 
-def postToWaSQL(params, sql_full):
-    """POST a sql_full string to WaSQL's admin SQL prompt and return the decoded response.
-    Shared by the SQL paths so auth + transport
-    live in one place. Exits the process on connection-level errors, just like the
-    original inline handlers did."""
-    data={
-        'db': params.get('db',''),
-        'func':'sql',
-        'format':params.get('output_format','dos'),
-        '-nossl':1,
-        'offset':0,
-        'username':os.environ.get("USERNAME", os.environ.get("USER", "")).lower(),
-        'AjaxRequestUniqueId':'dasql.py',
-        '_auth': params.get('authkey',''),
-        '_menu': 'sqlprompt',
-        #double every backslash and say so (bs_escaped=1): older WaSQL cores always stripslashes() sql_full,
-        #which un-doubles it; newer cores only stripslashes() when bs_escaped=1. Either way the server sees
-        #exactly what was typed - before this the SQL path sent backslashes undoubled and lost them.
-        'bs_escaped':1,
-        'sql_full':sql_full.replace('\\', '\\\\')
-    }
-    #WaSQL supports multiple authentication methods: set auth method based on params
-    if 'apikey' in params:
-        data['apikey']=params['apikey']
-        data['username']=params['username']
-        data['_auth']=1
-    elif 'authkey' in params:
-        data['_auth']=params['authkey']
-    elif 'tauthkey' in params:
-        data['_tauth']=params['tauthkey']
-    elif 'username' in params:
-        data['_login']=1
-        data['username']=params['username']
-        data['password']=params['password']
-    elif 'email' in params:
-        data['_login']=1
-        data['email']=params['email']
-        data['password']=params['password']
-    elif 'phone' in params:
-        data['_login']=1
-        data['phone']=params['phone']
-        data['password']=params['password']
-    #post to the WaSQL admin endpoint (ssl cert warnings disabled - internal url)
-    url=params['base_url'].rstrip('/')+'/php/admin.php'
-    urllib3.disable_warnings()
+def fail(message, code=1):
+    print('DaSQL: ' + message)
+    sys.exit(code)
+
+
+def read_text(path):
+    """The text of a file: UTF-8 with or without a BOM, else Windows-1252."""
+    with open(path, 'rb') as handle:
+        data = handle.read()
     try:
-        r = requests.post(url,data,verify=False)
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp1252', 'replace')
+
+
+def first_word(text):
+    """The first word of a query, skipping an opening parenthesis."""
+    word = ''
+    for char in text.lstrip(' (\t\r\n').lower():
+        if not (char.isalnum() or char == '_'):
+            break
+        word += char
+    return word
+
+
+def skip_comments(text):
+    """The text after any leading comments, only used to look at the first word."""
+    while True:
+        text = text.lstrip()
+        if text.startswith(('--', '#')):
+            text = text.partition('\n')[2]
+        elif text.startswith('/*') and not text.startswith('/*!'):
+            text = text.partition('*/')[2]
+        else:
+            return text
+
+
+def stem(path):
+    return os.path.splitext(os.path.basename(path.rstrip('/\\')))[0]
+
+
+def parse(args):
+    """Returns (name, dirname, query) from the arguments."""
+    name, rest = args[0], args[1:]
+    dirname = ''
+    if rest and (rest[0] in ('', '.') or len(rest) > 1):
+        #editors pass a directory second. A SQL word there after a plain section name starts the query instead.
+        if os.path.splitext(name)[1] or first_word(rest[0]) not in WORDS:
+            dirname = rest.pop(0)
+    return name, dirname, ' '.join(rest).strip()
+
+
+def load_query(name, query, params):
+    """The SQL to run: from the arguments, a file, stdin, or the section's own query."""
+    if query and os.path.isfile(query):
+        path, query = query, read_text(query)
+        if path.endswith('_deleteme'):
+            os.remove(path)
+    elif not query and os.path.isfile(name):
+        query = read_text(name)
+    if not query.strip() and sys.stdin is not None and not sys.stdin.isatty():
+        query = sys.stdin.read()
+    query = (query.strip() or params.get('query', '')).strip()
+    #a query on a commented-out line still runs
+    if '\n' not in query:
+        for mark in ('--', '#'):
+            if query.startswith(mark):
+                return query[len(mark):].strip()
+    return query
+
+
+def auth(params):
+    """The fields that sign in, for whichever of WaSQL's methods the section uses."""
+    if params.get('apikey'):
+        return {'apikey': params['apikey'], 'username': params.get('username', ''), '_auth': 1}
+    if params.get('authkey'):
+        return {'_auth': params['authkey']}
+    if params.get('tauthkey'):
+        return {'_tauth': params['tauthkey']}
+    for field in ('username', 'email', 'phone'):
+        if params.get(field):
+            return {'_login': 1, field: params[field], 'password': params.get('password', '')}
+    fail('dasql.ini has no authkey for this section')
+
+
+def send(params, sql):
+    """Posts the SQL to WaSQL's SQL prompt and returns the answer as text."""
+    data = {
+        'db': params.get('db', ''),
+        'func': 'sql',
+        'format': params.get('output_format', 'dos'),
+        'offset': 0,
+        'AjaxRequestUniqueId': 'dasql.py',
+        '_menu': 'sqlprompt',
+        #older WaSQL servers always un-double backslashes, newer ones only when told they are doubled
+        'bs_escaped': 1,
+        'sql_full': sql.replace('\\', '\\\\'),
+    }
+    data.update(auth(params))
+    base = params.get('base_url', '').rstrip('/')
+    if not base:
+        fail('dasql.ini has no base_url for this section')
+    verify = params.get('insecure', '').strip().lower() not in ('1', 'true', 'yes', 'on')
+    if not verify:
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    try:
+        answer = requests.post(base + '/php/admin.php', data, verify=verify)
+    except requests.exceptions.SSLError:
+        fail('the certificate of %s could not be verified, so nothing was sent. If you trust it, add insecure=1 to this '
+             'section of dasql.ini' % base, 4)
     except requests.exceptions.Timeout:
-        print('DaSQL: Timeout error')
-        sys.exit(1)
+        fail('Timeout error')
     except requests.exceptions.TooManyRedirects:
-        print('DaSQL: TooManyRedirects error')
-        sys.exit(2)
-    except requests.exceptions.HTTPError:
-        print('DaSQL: Http Error:')
-        sys.exit(3)
+        fail('TooManyRedirects error', 2)
     except requests.exceptions.ConnectionError:
-        print('DaSQL: ConnectionError trying to connect to {}'.format(params.get('base_url','')))
-        sys.exit(4)
-    except requests.exceptions.RequestException as e:
-        raise SystemExit(e)
-    #decode as ISO-8859-1 to avoid invalid continuation byte errors
-    return r.content.decode('ISO-8859-1')
+        fail('ConnectionError trying to connect to ' + base, 4)
+    except requests.exceptions.RequestException as error:
+        fail('Http Error: %s' % type(error).__name__, 3)
+    #ISO-8859-1 never fails on an invalid byte
+    return answer.content.decode('ISO-8859-1')
 
 
-# Check if any arguments were passed
-if len(sys.argv) < 3:
-    print("No arguments provided. Please provide at least one argument.")
-    sys.exit(1)
+def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    args = sys.argv[1:]
+    if not args or args[0] in ('-h', '--help'):
+        print(__doc__)
+        return 0 if args else 1
+    ini = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dasql.ini')
+    if not os.path.isfile(ini):
+        fail('dasql.ini not found. Copy dasql.ini.sample to dasql.ini and configure it.')
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    config.read_string(read_text(ini))
 
-# Set stdout to use UTF-8 encoding
-sys.stdout = codecs.getwriter("utf-8")(sys.stdout.detach())
+    name, dirname, query = parse(args)
+    if os.path.splitext(name)[1].lower() not in ('', '.sql', '.txt') and not config.has_section(stem(name)) \
+            and not config.has_section(stem(dirname)):
+        fail('only SQL runs here, so %s was not run. Use a .sql file named for a dasql.ini section.' % os.path.basename(name))
+    params = dict(config.items('global')) if config.has_section('global') else {}
+    params.pop('query', None)
+    section = next((s for s in (stem(name), stem(dirname)) if s and s != 'global' and config.has_section(s)), '')
+    if section:
+        params.update(config.items(section))
+    elif not params.get('base_url'):
+        fail('dasql.ini has no [%s] section' % stem(name))
 
-# Get the script directory and construct the INI file path
-script_directory = os.path.dirname(os.path.abspath(sys.argv[0]))
-inifile = os.path.join(script_directory, "dasql.ini")
+    sql = load_query(name, query, params)
+    for shortcut in ('%s:%s' % (section, sql), 'global:' + sql):
+        if config.has_section(shortcut) and config.get(shortcut, 'query', fallback=''):
+            sql = config.get(shortcut, 'query')
+            break
+    if not sql:
+        fail('no SQL given')
+    if first_word(skip_comments(sql)) not in WORDS:
+        fail('that does not start with SQL, so it was not sent: ' + sql[:80])
+    for line in send(params, sql).splitlines():
+        if line.strip():
+            print(line.strip())
+    return 0
 
-# Read the file content without BOM
-if not os.path.isfile(inifile):
-    print("DaSQL: dasql.ini not found. Copy dasql.ini.sample to dasql.ini and configure it.")
-    sys.exit(1)
-file_content = df.readFileWithoutBOM(inifile)
 
-# Use configparser to parse the content
-config = configparser.ConfigParser()
-config.read_string(file_content)  # Read from the string instead of the file
-# #get the script path
-# script_directory = os.path.dirname(os.path.abspath(sys.argv[0]))
-# #read dasql.ini for settings
-# inifile="{}/dasql.ini".format(script_directory)
-# config = configparser.ConfigParser()
-# config.read(inifile)
-section_name=''
-#set params to keys in global
-params=dict(config.items('global'))
-params['query']=''
-#check to see if the args are a filename
-params['arg_query']=''
-for arg in sys.argv[1:]:
-    params['arg_query']+="{}  ".format(arg)
-params['arg_query']=params['arg_query'].strip()
-#NOTE: running .cli/.php/.py/.lua files or php>/py>/lua>/cmd> on the remote WaSQL server was removed 2026-11-19
-#(remote code execution via admin token). .php/.py/.lua files still run LOCALLY via the interpreter below.
-if sys.argv[1].lower().endswith('.cli'):
-    print('DaSQL: .cli (remote command execution) is no longer supported')
-    sys.exit(0)
-interpreter = df.getInterpreter(sys.argv[1])
-if interpreter:
-    #print("interpreter:{}".format(interpreter))
-    if interpreter == 'markdown':
-        #`dasql file.md mp3` (or audio/tts) converts to speech instead of previewing
-        if len(sys.argv) > 2 and sys.argv[2].lower() in ('mp3','audio','tts'):
-            df.markdownToMp3(sys.argv[1])
-        else:
-            df.previewMarkdown(sys.argv[1])
-    elif interpreter == 'html':
-        df.previewHTML(sys.argv[1])
-    elif interpreter == 'csv':
-        df.previewCSV(sys.argv[1])
-    else:
-        rtn = df.runScript(sys.argv[1])
-        print(rtn)
-    params['arg_query']=''
-else:
-    dir_name=os.path.splitext(os.path.basename(sys.argv[2]))[0]
-
-    if len(params['arg_query']) > 0 and os.path.isfile(params['arg_query']):
-        #check for a section with this name
-        file_name=os.path.splitext(os.path.basename(params['arg_query']))[0]
-        if(config.has_section(file_name)):
-            section_name=file_name
-            #overide any params from section
-            section=dict(config.items(file_name))
-            for key in section:
-                params[key]=section[key]
-            #set query to file contents
-            file = open(params['arg_query'], mode='r', encoding='utf-8')
-            params['query'] = file.read()
-            file.close()
-            if(params['arg_query'].endswith('_deleteme')):
-                os.remove(params['arg_query'])
-            params['tempfile']=params['arg_query']
-        elif(config.has_section(dir_name)):
-            section_name=dir_name
-            #overide any params from section
-            section=dict(config.items(dir_name))
-            for key in section:
-                params[key]=section[key]
-            #set query to file contents
-            file = open(params['arg_query'], mode='r', encoding='utf-8')
-            params['query'] = file.read()
-            file.close()
-            if(params['arg_query'].endswith('_deleteme')):
-                os.remove(params['arg_query'])
-            params['tempfile']=params['arg_query']
-
-        params['arg_query']=''
-    else:
-        #check for section_name
-        #section_name=sys.argv[1]
-        section_name=os.path.splitext(os.path.basename(sys.argv[1]))[0]
-        if(config.has_section(section_name)):
-            #overide any params from section
-            section=dict(config.items(section_name))
-            for key in section:
-                params[key]=section[key]
-            #load the rest of args as the arg_query
-            params['arg_query']=''
-            for arg in sys.argv[3:]:
-                params['arg_query']+="{}  ".format(arg)
-            params['arg_query']=params['arg_query'].strip()
-            #if the line starts with two dashes, remove them.
-            if params['query'].startswith('-- '):
-                params['query']=params['query'][3:].strip()
-            elif params['query'].startswith('--'):
-                params['query']=params['query'][2:].strip()
-            elif params['query'].startswith('#'):
-                params['query']=params['query'][1:].strip()
-            #check to see if the args are a filename
-            if len(params['arg_query']) > 0 and os.path.isfile(params['arg_query']):
-                #check for a section with this name
-                file_name=os.path.splitext(os.path.basename(params['arg_query']))[0]
-                if(config.has_section(file_name)):
-                    #overide any params from section
-                    section=dict(config.items(file_name))
-                    for key in section:
-                        params[key]=section[key]
-                    #set query to file contents
-                    file = open(params['arg_query'], mode='r', encoding='utf-8')
-                    params['query'] = file.read()
-                    file.close()
-                    if(params['arg_query'].endswith('_deleteme')):
-                        os.remove(params['arg_query'])
-                    params['tempfile']=params['arg_query']
-
-                params['arg_query']=''
-        elif(config.has_section(dir_name)):
-            #overide any params from section
-            section=dict(config.items(dir_name))
-            for key in section:
-                params[key]=section[key]
-            #load the rest of args as the arg_query
-            params['arg_query']=''
-            for arg in sys.argv[3:]:
-                params['arg_query']+="{}  ".format(arg)
-            params['arg_query']=params['arg_query'].strip()
-            #if the line starts with two dashes, remove them.
-            if params['query'].startswith('-- '):
-                params['query']=params['query'][3:].strip()
-            elif params['query'].startswith('--'):
-                params['query']=params['query'][2:].strip()
-            elif params['query'].startswith('#'):
-                params['query']=params['query'][1:].strip()
-            #check to see if the args are a filename
-            if len(params['arg_query']) > 0 and os.path.isfile(params['arg_query']):
-                #check for a section with this name
-                file_name=os.path.splitext(os.path.basename(params['arg_query']))[0]
-                if(config.has_section(file_name)):
-                    #overide any params from section
-                    section=dict(config.items(file_name))
-                    for key in section:
-                        params[key]=section[key]
-                    #set query to file contents
-                    file = open(params['arg_query'], mode='r', encoding='utf-8')
-                    params['query'] = file.read()
-                    file.close()
-                    if(params['arg_query'].endswith('_deleteme')):
-                        os.remove(params['arg_query'])
-                    params['tempfile']=params['arg_query']
-                elif(config.has_section(dir_name)):
-                    #overide any params from section
-                    section=dict(config.items(dir_name))
-                    for key in section:
-                        params[key]=section[key]
-                    #set query to file contents
-                    file = open(params['arg_query'], mode='r', encoding='utf-8')
-                    params['query'] = file.read()
-                    file.close()
-                    if(params['arg_query'].endswith('_deleteme')):
-                        os.remove(params['arg_query'])
-                    params['tempfile']=params['arg_query']
-
-                params['arg_query']=''
-        elif os.path.isfile(sys.argv[2]):
-            file = open(sys.argv[2], mode='r', encoding='utf-8')
-            params['query'] = file.read()
-            file.close()
-            if(sys.argv[2].endswith('_deleteme')):
-                os.remove(sys.argv[2])
-            if params['query'].startswith('-- '):
-                params['query']=params['query'][3:].strip()
-            elif params['query'].startswith('--'):
-                params['query']=params['query'][2:].strip()
-            elif params['query'].startswith('#'):
-                params['query']=params['query'][1:].strip()
-            params['tempfile']=sys.argv[2]
-            params['arg_query']=''
-        else:
-            #load the rest of args as the arg_query
-            params['arg_query']=''
-            for arg in sys.argv[1:]:
-                params['arg_query']+="{}  ".format(arg)
-
-    params['arg_query']=params['arg_query'].strip()
-    if len(params['arg_query']) > 0:
-        params['query']=params['arg_query']
-    params['query']=params['query'].strip()
-    #stdin fallback: editors that pipe the selection to stdin instead of passing it
-    #as an argument (e.g. Geany, gedit, and other Unix filters) leave the query empty,
-    #so read it from stdin when we still have nothing. isatty() guards against blocking
-    #on an interactive terminal, where nothing is piped in.
-    if len(params['query']) == 0 and not sys.stdin.isatty():
-        try:
-            stdin_query=sys.stdin.read()
-            if stdin_query:
-                params['query']=stdin_query.strip()
-        except Exception:
-            pass
-    #if the line starts with two dashes, remove them.
-    if params['query'].startswith('-- '):
-        params['query']=params['query'][3:].strip()
-    elif params['query'].startswith('--'):
-        params['query']=params['query'][2:].strip()
-    elif params['query'].startswith('#'):
-        params['query']=params['query'][1:].strip()
-    #check for shortcuts in ini file - first section then global
-    global_shortcut="global:{}".format(params['query'])
-    shortcut="{}:{}".format(section_name,params['query'])
-    if(config.has_section(shortcut)):
-        #overide any params from section
-        shortcut_section=dict(config.items(shortcut))
-        if 'query' in shortcut_section:
-            params['query']=shortcut_section['query']
-    elif(config.has_section(global_shortcut)):
-        #overide any params from section
-        shortcut_section=dict(config.items(global_shortcut))
-        if 'query' in shortcut_section:
-            params['query']=shortcut_section['query']
-
-    #check for shell command requests
-    #c:\windows>dir
-    output = re.search('^([a-z]?):(.*?)>(.+)$', params['query'], flags=re.IGNORECASE)
-    if output is not None:
-        #run a windows command and show output
-        wdir="{}:{}".format(output.group(1),output.group(2))
-        csvlist=[]
-        csvparts=list(csv.reader(output.group(3), delimiter=' ', quotechar='"', quoting=csv.QUOTE_MINIMAL))
-        cp=''
-        for p in csvparts:
-            if len(p) == 1 and len(p[0]) == 1:
-                cp=cp+p[0]
-            if len(p) == 2 and len(p[0]) == 0:
-                csvlist.append(cp)
-                cp=''
-            if len(p) == 1 and len(p[0]) > 1:
-                csvlist.append(p[0])
-        if len(cp):
-            csvlist.append(cp)
-        #print(csvlist)
-        result = subprocess.run(csvlist, cwd=wdir, stdout=subprocess.PIPE, stderr = subprocess.STDOUT)
-        for line in result.stdout.decode('utf-8-sig').splitlines():
-            line=line.strip()
-            if len(line):
-                print(line)
-    elif len(params['query']) > 0 and params['query'].lower().startswith('math>'):
-        #Run a python command
-        params['query']=params['query'][5:].strip()
-        print(eval(params['query']))
-    elif len(params['query']) > 0 and params['query'].lower().startswith('calc>'):
-        #Run a python command
-        params['query']=params['query'][5:].strip()
-        print(eval(params['query']))
-    elif len(params['query']) > 0 and params['query'].lower().startswith('cmd>'):
-        #run a command  cmd>ls -al d:\wasql
-        params['query']=params['query'][4:].strip()
-        csvlist=[]
-        csvparts=list(csv.reader(params['query'], delimiter=' ', quotechar='"', quoting=csv.QUOTE_MINIMAL))
-        cp=''
-        for p in csvparts:
-            if len(p) == 1 and len(p[0]) == 1:
-                cp=cp+p[0]
-            if len(p) == 2 and len(p[0]) == 0:
-                csvlist.append(cp)
-                cp=''
-            if len(p) == 1 and len(p[0]) > 1:
-                csvlist.append(p[0])
-        if len(cp):
-            csvlist.append(cp)
-        #print(csvlist)
-        result = subprocess.run(csvlist, stdout=subprocess.PIPE, stderr = subprocess.STDOUT)
-        for line in result.stdout.decode('utf-8-sig').splitlines():
-            line=line.strip()
-            if len(line):
-                print(line)
-    elif len(params['query']) > 0 and params['query'].lower().startswith('http'):
-        #launch a URL
-        #Reference: https://stackoverflow.com/questions/6375149/how-to-open-a-url-with-get-query-parameters-using-the-command-line-in-windows
-        url=params['query'].replace('&','^&')
-        os.system("start {}".format(url))
-    elif len(params['query']) > 0 and ((params['query'].startswith('{') and params['query'].endswith('}')) or (params['query'].startswith('[') and params['query'].endswith(']'))):
-        #pretty print a JSON string
-        code='<?php\r\n$jsonstr=<<<ENDOFSTR\r\n{}\r\nENDOFSTR;$json=json_decode($jsonstr);$str=json_encode($json,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT);\r\n$str=str_replace("\t","     ",$str);echo $str;\r\n?>\r\n'.format(params['query'])
-        df.evalCode('php','php',code)
-    elif len(params['query']) > 0 and params['query'].lower().startswith('<?php'):
-        #Run a PHP command
-        df.evalCode('php','php',params['query'])
-    elif len(params['query']) > 0 and params['query'].lower().startswith('<?py'):
-        #Run a python command
-        params['query']=params['query'][4:]
-        if params['query'].endswith('?>'):
-            params['query']=params['query'][:len(params['query'])-2]
-        df.evalCode('python','py',params['query'])
-    elif len(params['query']) > 0 and params['query'].lower().startswith('<?lua'):
-        #Run a lua command
-        params['query']=params['query'][6:]
-        if params['query'].endswith('?>'):
-            params['query']=params['query'][:len(params['query'])-2]
-        df.evalCode('lua','lua',params['query'])
-    elif len(params['query']) > 0 and params['query'].lower().startswith(("running","fld","idx","help","commands","history","db","versions","grade","ddl","tables","fields","cal ","running_queries","sessions","views","indexes","kill ","uptime","memory","server","processes","df","top","mem","os","ps","explain","select","insert","update","delete","with","create","alter","drop","truncate","grant","revoke","comment","explain","analyze","describe","desc","show","use","set","reset","call","execute","exec","do","declare","fetch","copy","load","import","export","merge","lock","unload","begin","start transaction","start","commit","rollback","savepoint","release","end","reindex","pragma","vacuum","refresh","checkpoint")):
-        #run the query on the WaSQL server and print the results
-        for line in postToWaSQL(params, params['query']).splitlines():
-            line=line.strip()
-            if len(line):
-                print(line)
-    else:
-        print('DaSQL: not sure what to do with this')
-        print(sys.argv)
-        print(params['query'])
-
+if __name__ == '__main__':
+    sys.exit(main())

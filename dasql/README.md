@@ -1,6 +1,6 @@
 # DaSQL — DOS Access to SQL
 
-DaSQL lets you run SQL queries (and scripts, and shell commands) against **any database your [WaSQL](https://wasql.com) server can reach** — right from inside your text editor or the command line. Select some SQL, press **F8**, and the results print into the editor's output panel. No separate database client, no VPN, no direct database credentials on your machine.
+DaSQL runs SQL, and only SQL, against **any database your [WaSQL](https://wasql.com) server can reach** — right from inside your text editor or the command line. Select some SQL, press **F8**, and the results print into the editor's output panel. No separate database client, no VPN, no direct database credentials on your machine.
 
 ---
 
@@ -10,25 +10,21 @@ DaSQL lets you run SQL queries (and scripts, and shell commands) against **any d
 
 **What it is:** `dasql.py` is a single Python bridge. It takes a **filename**, a **directory**, and a **query/selection**, reads `dasql.ini` (always in `dasql.py`'s own folder), matches a `[section]`, and POSTs the query to `{base_url}/php/admin.php` (WaSQL's authenticated SQL prompt). WaSQL runs it against the target database and returns text, which DaSQL prints to stdout.
 
-**Core rule — the filename picks the connection.** The `.sql` filename (script files too, but those run locally) (minus extension) must match a `dasql.ini` section name; that section supplies `db`, `base_url`, `authkey`, and `output_format`. If no section matches the filename, DaSQL tries the *directory* name as a section. `[global]` provides defaults for every section.
+**Core rule — the filename picks the connection.** The `.sql` filename (minus extension) must match a `dasql.ini` section name; that section supplies `db`, `base_url`, `authkey`, and `output_format`. If no section matches the filename, DaSQL tries the *directory* name as a section. `[global]` provides defaults for every section.
 
-**Invocation:** `python dasql.py <filename-with-ext> <dirname> <query>`. If `<query>` is empty and stdin is piped, the query is read from **stdin**. A single leading `-- ` / `--` / `#` is stripped from the query.
+**Admins only, not for AI tools.** The `authkey` it uses can read and write. AI tools use WaMCP, which has its own read-only `aikey`.
+
+**Invocation:** `python dasql.py <section> <query>`, or `python dasql.py <filename-with-ext> <dirname> <query>` from an editor. If `<query>` is empty and stdin is piped, the query is read from **stdin**. A single leading `-- ` / `--` / `#` is stripped from the query.
 
 **Key files:**
-- `dasql.py` — the bridge / dispatcher (all routing logic lives here).
-- `dasql_functions.py` — helpers: `runScript`, `getInterpreter`, `evalCode`, `previewMarkdown`, `previewHTML`, `readFileWithoutBOM`.
+- `dasql.py` — the whole program.
 - `dasql.ini` — connections + shortcuts (git-ignored; holds auth keys). `dasql.ini.sample` is the template.
 - `*_installer.py` — one per editor (Sublime, VS Code, JetBrains, Vim/Neovim, Zed, Emacs, Notepad++). They wire an **F8** action that calls `dasql.py`. These run **locally** and must never be shipped to a server.
 - `*.sql` files in the repo are saved query sets, one per section.
 
-**Dispatch decision (the order `dasql.py` actually uses):**
-1. Filename ends in `.cli` → refused ("no longer supported"). Remote command execution was removed 2026-11-19.
-2. A script file with a known interpreter/shebang (`.php .py .pl .rb .js .lua .r .sh`) → run **locally**; `.md`/`.html` → render/open in browser. Nothing is ever executed on the server.
-3. Otherwise treat the input as a query line and apply the prefix rules below; a bare word may resolve to a shortcut (`[section:name]`, else `[global:name]`).
+**What is sent:** the first word of the query has to be a SQL keyword or a SQL Prompt command (`tables`, `fld`, `ddl`, `df`, `uptime`, …). Anything else is refused and nothing is sent. A bare word may be a shortcut (`[section:name]`, else `[global:name]`).
 
-**Query prefixes** — `math>`/`calc>` (local Python eval), `cmd>` (local shell), `C:\path>cmd` (local shell in dir), `http…` (open URL), `{…}`/`[…]` (pretty-print JSON via local PHP), `<?php?>`/`<?py?>`/`<?lua?>` (run locally), `php>`/`py>`/`lua>` are **no longer supported** (removed 2026-11-19: they ran code on the server through the admin token). Anything starting with a SQL keyword (select/insert/update/… plus `tables`, `ddl`, `help`, etc.) is sent to the server as SQL.
-
-**Nothing runs on the server:** `<?php?>`/`<?py?>`/`<?lua?>`, `cmd>` and `math>` run on the user's machine with no WaSQL access. DaSQL only sends SQL and the read-only SQL Prompt commands (`tables`, `ddl`, `help`, …) to the server. `php>`/`py>`/`lua>`/`cmd>` on the server, `.cli` files and in-dir `.php`/`.py`/`.lua` remote execution were removed 2026-11-19 (remote code execution risk) — do not try to re-add them.
+**SQL only (since 2026-12-23):** running scripts, shell commands, `math>`, `<?php ?>`, opening URLs, JSON formatting and Markdown/HTML previews were removed. Do not add them back.
 
 **Output formats** (`output_format`): `dos` (fixed-width, most robust — default), `csv`, `json`, `xml`, `html`, `table`.
 
@@ -49,9 +45,7 @@ An AI working on a WaSQL site has **two complementary remote tools**. Use them t
 
 Prefer WaMCP for anything that is a question *about the database*: confirming a column exists, checking a setting stored in a table, reading `commonGetSetting`-style config rows, verifying row counts, inspecting server variables via `SHOW`.
 
-**DaSQL** — *remote execution, outside/around the database.* Answers "what's happening on the box?" It sends SQL and the read-only SQL Prompt commands (`tables`, `ddl`, `uptime`, `df`, `top`, …) to the WaSQL host (admin auth required). It can no longer run shell commands or PHP/Python/Lua code on the server (removed 2026-11-19):
-
-- **SQL Prompt commands** — `drives`/`df`, `uptime`/`top`, `memory`, `os`, `ps`, `server`, `versions`, `sessions`, `running` give read-only OS and server health info.
+**DaSQL** — *the developer's read/write tool.* It sends SQL and the read-only SQL Prompt commands (`df`, `uptime`, `memory`, `ps`, `versions`, …) with an admin key, so an AI should ask the developer to run it instead of using it.
 
 **What this combination unlocks (concrete diagnostics):**
 
@@ -60,7 +54,7 @@ Prefer WaMCP for anything that is a question *about the database*: confirming a 
 - **Check running crons** — WaMCP `query` against the `_cron` table for job state.
 - **Logs, config files, files on disk, framework config** — no longer reachable through DaSQL; ask the developer or use the server directly.
 
-**Rule of thumb:** if the answer lives *in a table or the schema*, reach for **WaMCP** (read-only, safe, structured). If it lives *on the operating system, the filesystem, or in the running PHP process* — disk, logs, memory, config files, process list — reach for **DaSQL**'s read-only SQL Prompt commands (`df`, `uptime`, `memory`, `ps`); anything beyond those needs the developer on the server. Both target the server chosen by the active DB / matched section, so confirm you're pointed at the intended environment (watch for staging vs. prod) before running anything with side effects. Keep DaSQL diagnostics **read-only** unless the user explicitly asks for a change.
+**Rule of thumb:** an AI uses **WaMCP** for anything in the database, and asks the developer for anything on the server itself or anything that changes data.
 
 ---
 
@@ -81,8 +75,6 @@ Prefer WaMCP for anything that is a question *about the database*: confirming a 
 - [Running queries](#running-queries)
   - [From the command line](#from-the-command-line)
   - [From an editor](#from-an-editor)
-- [Special commands](#special-commands)
-- [Running scripts and files](#running-scripts-and-files)
 - [Editor setup](#editor-setup)
   - [Sublime Text](#sublime-text)
   - [Notepad++](#notepad)
@@ -112,7 +104,6 @@ Because the **filename drives the connection**, you switch databases simply by e
 - Query **any** database WaSQL is connected to — MySQL, PostgreSQL, SQL Server, Oracle, SAP HANA, cTree, SQLite, and more — all from the same editor, with the same keystroke.
 - No database drivers or credentials on the client. Auth goes through WaSQL.
 - Works identically across Sublime, Notepad++, VS Code, JetBrains IDEs, Vim/Neovim, Zed, and Emacs — plus any editor that can pipe a selection to a command (Geany, gedit, …).
-- Doubles as a runner for PHP, Python, Lua, shell commands, JSON pretty-printing, and quick math.
 
 ---
 
@@ -142,7 +133,7 @@ Because the **filename drives the connection**, you switch databases simply by e
 Install the Python dependencies:
 
 ```
-pip install requests chardet markdown
+pip install requests
 ```
 
 ---
@@ -198,6 +189,9 @@ Open `sales.sql`, press F8, and the query runs against the `sales_dev` database 
 | `authkey` (or other auth keys) | How to authenticate — see below. |
 | `output_format` | How results are formatted — see below. |
 | `query` | An optional default query for this section. |
+| `insecure` | `1` skips the certificate check. Only for a server with a self-signed certificate, such as localhost. |
+| `aikey` | Read-only key for WaMCP (AI tools). DaSQL never uses it. |
+| `wamcp` | `true` makes this section available to WaMCP. |
 
 ### Authentication methods
 
@@ -270,23 +264,23 @@ This is the recommended way to add databases: the auth key and `db` value come s
 ### From the command line
 
 ```
-python3 dasql.py <section> <dirname> <query>
+python3 dasql.py <section> <query>
 ```
 
 Common patterns:
 
 ```bash
 # Run a query against a named section
-python3 dasql.py mydb . "select count(*) from orders"
+python3 dasql.py mydb "select count(*) from orders"
 
 # Run a .sql file (its name must match an ini section)
-python3 dasql.py mydb.sql . mydb.sql
+python3 dasql.py path/to/mydb.sql
 
 # Run a saved shortcut
-python3 dasql.py mydb . tables
+python3 dasql.py mydb tables
 
 # Pipe the query in on stdin (handy for scripts and Unix-style editors)
-echo "select count(*) from orders" | python3 dasql.py mydb .
+echo "select count(*) from orders" | python3 dasql.py mydb
 ```
 
 DaSQL strips a single leading comment marker (`-- ` or `#`) from the query, so lines commented in your `.sql` file still run.
@@ -294,45 +288,6 @@ DaSQL strips a single leading comment marker (`-- ` or `#`) from the query, so l
 ### From an editor
 
 Open a `.sql` file whose name matches a section (e.g. `mydb.sql` → `[mydb]`). **Select** the SQL and press **F8**. With nothing selected, the **current line** runs.
-
----
-
-## Special commands
-
-These prefixes work on any line, in any file, regardless of the matched section. The **Runs** column shows whether the code executes on your machine or on the WaSQL server:
-
-| Prefix | What it does | Runs | Example |
-|--------|-------------|------|---------|
-| `math>` or `calc>` | Evaluate a Python expression | Local | `math> 1024 * 1024 * 512` |
-| `cmd>` | Run a shell command | Local | `cmd> dir C:\data` |
-| `C:\path>command` | Run a command in a directory | Local | `C:\projects>git status` |
-| `http...` | Open a URL in your browser | Local | `https://example.com` |
-| `{...}` / `[...]` | Pretty-print a JSON string | Local | `{"key":"value"}` |
-| `<?php ... ?>` | Execute a PHP snippet | Local | `<?php echo date('Y-m-d'); ?>` |
-| `<?py ... ?>` | Execute a Python snippet | Local | `<?py print(2**32) ?>` |
-| `<?lua ... ?>` | Execute a Lua snippet | Local | `<?lua print(os.time()) ?>` |
-
-> `php>`, `py>`, `lua>` (and `cmd>` on the server) used to run code on the WaSQL server. They were **removed 2026-11-19** because an admin token could be used to run arbitrary code on production. The server now answers them with "is disabled". `<?php ?>`/`<?py ?>`/`<?lua ?>` still run locally.
-
----
-
-## Running scripts and files
-
-If you press F8 on a **script file** (not a `.sql`), DaSQL runs it through the right interpreter, chosen by extension or shebang:
-
-| Extension / shebang | Interpreter |
-|--------------------|------------|
-| `.php` | `php` |
-| `.py` or `#! python` | `python` |
-| `.pl` | `perl` |
-| `.rb` | `ruby` |
-| `.js` | `node` |
-| `.lua` | `lua` |
-| `.sh` | `bash` |
-| `.md` / `.markdown` | Rendered to HTML and opened in the browser |
-| `.html` / `.htm` | Opened in the browser |
-
-These run **locally**, using your machine's interpreters.
 
 ---
 
@@ -345,7 +300,7 @@ cd C:\wasql\dasql
 python <installer_name>.py
 ```
 
-Every integration passes the **filename with its extension** to `dasql.py`, so `.sql` sections and script files are all detected correctly.
+Every integration passes the **filename with its extension** to `dasql.py`, so the matching section is found.
 
 ### Sublime Text
 
@@ -375,7 +330,7 @@ It copies `custom_exec.py` into Sublime's User packages directory, installs and 
 3. Set the build system: **Tools → Build System → DaSQL**.
 4. Copy `dasql.ini.sample` to `dasql.ini` and add a section per database.
 
-**Usage:** select SQL and press **F8**; with nothing selected, the current line runs. Opening a `.py`/`.php`/etc. file and pressing F8 runs it as a script.
+**Usage:** select SQL and press **F8**; with nothing selected, the current line runs.
 
 ### Notepad++
 
@@ -475,7 +430,7 @@ python zed_installer.py
 
 It adds two DaSQL tasks to Zed's global `tasks.json` and binds them in `keymap.json`, then points them at the current DaSQL directory. Restart Zed.
 
-The tasks pass Zed's `$ZED_FILE` (the full path, *with* extension), `$ZED_DIRNAME`, and `$ZED_SELECTED_TEXT`, so `.sql` sections and script files all resolve correctly.
+The tasks pass Zed's `$ZED_FILE` (the full path, *with* extension), `$ZED_DIRNAME`, and `$ZED_SELECTED_TEXT`.
 
 **Usage:**
 
@@ -519,8 +474,6 @@ The filename (with its extension) still selects the `dasql.ini` section, exactly
 - **Geany** — *Edit → Format → Send Selection to → Set Custom Commands*, or a Build command that pipes the selection.
 - **gedit** — enable the built-in **External Tools** plugin, set *Input: Current selection* and *Output: Bottom pane*, and call `dasql.py` with `$GEDIT_CURRENT_DOCUMENT_NAME` and its directory.
 
-Because the filename is passed through, scripts are detected here too.
-
 ---
 
 ## Troubleshooting
@@ -534,8 +487,11 @@ Check `base_url` in the matched section and confirm the WaSQL server is reachabl
 **`DaSQL: Timeout error`**
 The server didn't respond in time — check server health and network.
 
-**`DaSQL: not sure what to do with this`**
-The line didn't start with a recognized SQL keyword or special prefix. Check for a typo at the start, or a comment marker deeper than one level (DaSQL strips only one leading `--`/`#`).
+**`DaSQL: the certificate of ... could not be verified`**
+Nothing was sent. Fix the server's certificate or, if you trust it, add `insecure=1` to its section.
+
+**`DaSQL: that does not start with SQL, so it was not sent`**
+The line didn't start with a SQL keyword. Check for a typo at the start, or a comment marker deeper than one level (DaSQL strips only one leading `--`/`#`).
 
 **Results look garbled (encoding issues)**
 Set `output_format = dos` — it's the most robust for editor output panels.
@@ -543,4 +499,4 @@ Set `output_format = dos` — it's the most robust for editor output panels.
 **F8 does nothing in the editor**
 - Confirm the build system / plugin / task is active (see your editor's setup above).
 - Confirm `dasql.ini` exists and your open file's name matches a section.
-- Isolate the problem by running it directly: `python3 dasql.py mysection . "select 1"`. If that works, the issue is the editor integration, not DaSQL.
+- Isolate the problem by running it directly: `python3 dasql.py mysection "select 1"`. If that works, the issue is the editor integration, not DaSQL.

@@ -1,6 +1,7 @@
 <?php
-// WaSQL_auth header is extracted into $_REQUEST['_auth'] by user.php bootstrap
-// before this controller runs, so isAdmin() validates it for both MCP and web UI.
+// MCP calls sign in with a read-only SQL key in the WaSQL_aikey header, which user.php copies to $_REQUEST['aikey'].
+// An admin login (WaSQL_auth or a cookie) is NOT accepted for MCP, so an AI tool never needs an admin key.
+// The web page and the func= calls below use the normal admin login.
 global $DATABASE;
 global $USER;
 global $PASSTHRU;
@@ -20,14 +21,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Web UI — same isAdmin() auth
-if (!isAdmin()) {
-    header('Content-Type: application/json');
-    if (is_array($mcp_data)) {
+if (is_array($mcp_data)) {
+    loadExtras('aisql');
+    $USER = aisqlUser(isset($_REQUEST['aikey']) ? $_REQUEST['aikey'] : '');
+    if (!isset($USER['_id'])) {
+        header('Content-Type: application/json');
         // Deliberately HTTP 200: a 401 makes MCP clients start an OAuth
-        // discovery flow WaMCP does not implement (it authenticates via the
-        // WaSQL_auth header), so the user sees an OAuth error instead of this.
-        $msg = 'Authentication required - the WaSQL_auth header token is missing, invalid, or belongs to a user that does not exist in this database';
+        // discovery flow WaMCP does not implement, so the user sees an OAuth
+        // error instead of this.
+        $msg = 'Authentication required - the WaSQL_aikey header is missing or not valid. Copy the aikey from the DaSQL page of this server';
         if (isset($_REQUEST['_login_error']) && strlen($_REQUEST['_login_error'])) {
             $msg .= " ({$_REQUEST['_login_error']})";
         }
@@ -35,6 +37,9 @@ if (!isAdmin()) {
             'error' => array('code' => -32001, 'message' => $msg)));
         exit;
     }
+}
+elseif (!isAdmin()) {
+    header('Content-Type: application/json');
     echo json_encode(array('success' => false, 'error' => 'Authentication required'));
     exit;
 }

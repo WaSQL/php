@@ -185,6 +185,14 @@ OPTIONS
                      current WT window instead of opening another window)
   --no-chase         leave focus on the new watcher tab instead of handing it
                      back to the tab you were working in
+  --new-page=a,b     create these pages on the site first, then mirror them. For
+                     a page that exists, only the settings below are changed.
+                     Edit the mirrored files to change what a page does.
+  --new-template=a   create a template. New pages in the same command use it.
+  --template=NAME    template for --new-page (name or _id; default: 1, blank)
+  --title=TEXT       title for --new-page (one page at a time)
+  --permalink=TEXT   permalink for --new-page (one page at a time)
+  --live             allow creating on a site that is not a staging site
   --filter=a,b       explicit watcher filter(s) instead of the page name
   --no-filter        watcher syncs/watches ALL records - needed when you also
                      need the page's _templates record or other pages
@@ -215,6 +223,26 @@ GOTCHAS
     error.
 TXT
 	);
+}
+
+/**
+ * Create pages or templates through the site's own php/index.php, signed in the way postedit.php is.
+ * $site: name, apikey, username, insecure (plain http, as postedit.php does), skipsslcheck.
+ * Returns the decoded answer: ok, error, records.
+ */
+function newRecords($site, $fields){
+	$c = curl_init((($site['insecure'] === '1') ? 'http' : 'https') . '://' . $site['name'] . '/php/index.php');
+	curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 30, CURLOPT_CONNECTTIMEOUT => 10,
+		CURLOPT_CAINFO => __DIR__ . '/php/curl-ca-bundle.crt',
+		CURLOPT_POSTFIELDS => http_build_query(['apikey' => $site['apikey'], 'username' => $site['username'], '_auth' => 1, 'apimethod' => 'posteditnew'] + $fields)]);
+	if($site['skipsslcheck'] !== '' && $site['skipsslcheck'] !== '0'){ curl_setopt_array($c, [CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]); }
+	$body = curl_exec($c);
+	if($body === false){ return ['ok' => 0, 'error' => 'could not reach ' . $site['name'] . ': ' . curl_error($c)]; }
+	$json = json_decode(trim($body), true);
+	if(is_array($json) && isset($json['ok'])){ return $json; }
+	if(stripos($body, 'Authentication Failed') !== false || stripos($body, 'loginform') !== false){
+		return ['ok' => 0, 'error' => 'the PostEdit login for this alias was refused']; }
+	return ['ok' => 0, 'error' => $site['name'] . ' does not support this yet. Update WaSQL on that server.'];
 }
 
 /**
@@ -732,7 +760,7 @@ elseif(isset($opts['filter']) && $opts['filter'] !== true){
 // "work on wasql" is local framework dev: plain http://localhost/php/admin.php,
 // no PostEdit and no watcher. Any other alias resolves to a PostEdit host.
 $localMode = (strcasecmp($alias, 'wasql') === 0);
-$host = null; $insecure = false;
+$host = null; $insecure = false; $site = [];
 if($localMode){
 	$host    = 'localhost';
 	$doWatch = false;                                    // no PostEdit watcher in local mode
@@ -746,6 +774,9 @@ if($localMode){
 			if(preg_match('/\balias\s*=\s*"([^"]*)"/', $attrs, $m) && strcasecmp($m[1], $alias) === 0){
 				if(preg_match('/\bname\s*=\s*"([^"]*)"/', $attrs, $n)){ $host = $n[1]; }
 				if(preg_match('/\binsecure\s*=\s*"([^"]*)"/', $attrs, $i)){ $insecure = ($i[1] === '1'); }
+				foreach(['name', 'apikey', 'username', 'insecure', 'skipsslcheck'] as $k){
+					$site[$k] = preg_match('/\b' . $k . '\s*=\s*"([^"]*)"/', $attrs, $v) ? html_entity_decode($v[1], ENT_QUOTES | ENT_XML1) : '';
+				}
 				break;
 			}
 		}
@@ -760,6 +791,32 @@ if($reshootGiven){ $url = $opts['reshoot']; }
 step("• alias   : $alias" . ($localMode ? '  (local framework mode)' : '') . ($reshootGiven ? '  (reshoot)' : ''));
 step("• host    : $host" . ($insecure ? ' (self-signed)' : ''));
 step("• url     : $url");
+
+// ---- new pages and templates ------------------------------------------------
+// Done before the watcher starts, so its first sync already includes them.
+$created = [];
+foreach(['new-template' => '_templates', 'new-page' => '_pages'] as $opt => $table){
+	if(!isset($opts[$opt])){ continue; }
+	if($opts[$opt] === true || trim($opts[$opt]) === ''){ fail("--$opt needs a name, e.g. --$opt=about"); }
+	if($localMode){ fail("--$opt needs a PostEdit alias; 'wasql' is the framework itself"); }
+	$fields = ['new_table' => $table, 'new_names' => $opts[$opt], 'new_live' => isset($opts['live']) ? '1' : '0'];
+	if($table === '_pages'){
+		foreach(['template', 'title', 'permalink'] as $k){ if(isset($opts[$k]) && $opts[$k] !== true){ $fields["new_$k"] = $opts[$k]; } }
+		if(!isset($fields['new_template']) && isset($opts['new-template'])){ $fields['new_template'] = trim(explode(',', $opts['new-template'])[0]); }
+	}
+	$answer = newRecords($site, $fields);
+	if(empty($answer['ok'])){ fail("--$opt: " . (isset($answer['error']) ? $answer['error'] : 'failed')); }
+	foreach($answer['records'] as $r){
+		step('• ' . ($table === '_pages' ? 'page    ' : 'template') . ": {$r['name']} {$r['status']} (id {$r['_id']})");
+		$created[] = ['table' => $table] + $r;
+	}
+}
+// a watcher limited to one page would not download the others
+$askedFilters = $filters;
+if(count($created) && count($filters)){
+	foreach($created as $r){ $filters[] = strtolower($r['name']); }
+	$filters = array_values(array_unique($filters));
+}
 
 // ---- tab memory ------------------------------------------------------------
 // One debug Chrome instance is shared by every concurrent "work on" session
@@ -825,13 +882,23 @@ if($watcherPid){
 	// A watcher already up was started with whatever filters it was started with -
 	// we do NOT restart it, because postedit.php's startup re-sync is destructive
 	// (backs up + deletes + re-downloads the working files). Just flag the mismatch.
-	if(is_array($watcherRunningFilters) && $watcherRunningFilters != $filters){
+	if(is_array($watcherRunningFilters) && $watcherRunningFilters != $askedFilters){
 		step("  ⚠  wanted filters: " . filterLabel($filters) . " - the running watcher differs.");
 		if(count($filters) && !count($watcherRunningFilters)){
 			step("     (it's watching everything, which still covers '" . implode("','", $filters) . "')");
 		} else {
 			step("     Stop it (Ctrl-C in its console) and re-run workon.php to re-filter.");
 		}
+	}
+	// Ask the running watcher to download what was just created. It deletes the file when done.
+	if(count($created)){
+		$flag = $ROOT . '/postedit/postedit_refresh_' . preg_replace('/[^a-z0-9]+/i', '', $alias) . '.txt';
+		file_put_contents($flag, implode(',', array_column($created, 'name')));
+		for($i = 0; $i < 60 && is_file($flag); $i++){ usleep(250000); clearstatcache(true, $flag); }
+		if(is_file($flag)){
+			@unlink($flag);
+			step("  ⚠  the watcher did not pick up the new records. Stop it (Ctrl-C in its console) and re-run workon.php.");
+		} else { step("• mirror  : new records downloaded"); }
 	}
 } elseif(!$doWatch){
 	step("• watcher : NOT running (left alone; --no-watcher)");

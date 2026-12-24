@@ -22334,6 +22334,99 @@ function posteditSha1($str){
 	$str=preg_replace('/[\r\n]+/','',$str);
 	return md5($str);
 }
+//---------- begin function postEditNew ----------
+/**
+* @describe creates pages or templates for workon.php. One that exists keeps its content, and only the settings given
+*	(template, title, permalink) change. Admins only, and only on a staging site unless new_live is 1.
+* @param params array - new_table (_pages or _templates), new_names (comma separated), [new_template] name or _id,
+*	[new_title], [new_permalink], [new_live]
+* @return array - ok, error, records (array of name, _id, status: created, updated or unchanged)
+* @usage $out=postEditNew(array('new_table'=>'_pages','new_names'=>'about,contact','new_template'=>'Main'));
+*/
+function postEditNew($params=array()){
+	$out=array('ok'=>0,'error'=>'','records'=>array());
+	$get=function($key) use ($params){return isset($params[$key]) && is_string($params[$key])?trim($params[$key]):'';};
+	$fail=function($error) use (&$out){$out['error']=$error;return $out;};
+	if(!isAdmin()){return $fail('Only an admin can create pages and templates');}
+	if(!isDBStage() && $get('new_live')!=='1'){return $fail('This is not a staging site. Add --live to create it here anyway');}
+	$table=$get('new_table');
+	if(!in_array($table,array('_pages','_templates'),true)){return $fail('new_table must be _pages or _templates');}
+	$names=array_values(array_unique(array_filter(array_map('trim',explode(',',$get('new_names'))),'strlen')));
+	if(!count($names)){return $fail('No names given');}
+	foreach($names as $name){
+		if(strlen($name)>50 || !preg_match('/^[a-z0-9_][a-z0-9_\-]*$/i',$name)){return $fail("'{$name}' is not a valid name. Use letters, numbers, - and _ (50 at most)");}
+	}
+	$set=array();
+	if($table=='_pages'){
+		$template=$get('new_template');
+		if(strlen($template)){
+			$where=ctype_digit($template)?"_id={$template}":"name='".databaseEscapeString($template)."'";
+			$rec=getDBRecord(array('-table'=>'_templates','-where'=>$where,'-fields'=>'_id','-nocache'=>1));
+			if(!isset($rec['_id'])){return $fail("There is no template '{$template}'");}
+			$set['_template']=$rec['_id'];
+		}
+		foreach(array('title','permalink') as $field){
+			if(!strlen($get("new_{$field}"))){continue;}
+			if(count($names)>1){return $fail("A {$field} can only be given for one page at a time");}
+			$set[$field]=$get("new_{$field}");
+		}
+	}
+	foreach($names as $name){
+		$rec=getDBRecord(array('-table'=>$table,'-where'=>"name='".databaseEscapeString($name)."'",'-fields'=>'_id','-nocache'=>1));
+		if(isset($rec['_id'])){
+			$status='unchanged';
+			if(count($set)){
+				$ok=editDBRecordById($table,$rec['_id'],$set);
+				if(!isNum($ok)){return $fail("{$name}: {$ok}");}
+				$status='updated';
+			}
+			$out['records'][]=array('name'=>$name,'_id'=>(int)$rec['_id'],'status'=>$status);
+			continue;
+		}
+		$id=addDBRecord(array_merge(array('-table'=>$table,'name'=>$name),postEditNewContent($table,$name),$set));
+		if(!isNum($id)){return $fail("{$name}: {$id}");}
+		$out['records'][]=array('name'=>$name,'_id'=>(int)$id,'status'=>'created');
+	}
+	$out['ok']=1;
+	return $out;
+}
+//---------- begin function postEditNewContent ----------
+/**
+* @describe starter content for a page or template made by postEditNew. Every field has something in it, so
+*	PostEdit writes a file for each one.
+* @param table string - _pages or _templates
+* @param name string
+* @return array - field => content
+* @usage $rec=postEditNewContent('_pages','about');
+*/
+function postEditNewContent($table,$name){
+	//the tags are joined here because a closing tag would end this file's php block
+	$open='<'.'?php';
+	$echo='<'.'?=';
+	$close='?'.'>';
+	if($table=='_templates'){
+		return array(
+			'body'=>"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"utf-8\" />\n"
+				."\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
+				."\t<title>{$echo}encodeHtml(pageValue('title'));{$close}</title>\n"
+				."\t<link type=\"text/css\" rel=\"stylesheet\" href=\"{$echo}minifyCssFile('wacss,wacss_v2,bulma');{$close}\" />\n"
+				."\t<script src=\"{$echo}minifyJsFile('wacss');{$close}\"></script>\n"
+				."</head>\n<body>\n<main>\n{$echo}pageValue('body');{$close}\n</main>\n</body>\n</html>",
+			'functions'=>"{$open}\n//functions for the {$name} template\n{$close}",
+			'css'=>"/* {$name} template */",
+			'js'=>"/* {$name} template */"
+		);
+	}
+	return array(
+		'title'=>ucwords(str_replace(array('_','-'),' ',$name)),
+		'_template'=>1,
+		'body'=>"<view:default>\n<h1>{$echo}encodeHtml(pageValue('title'));{$close}</h1>\n</view:default>",
+		'controller'=>"{$open}\nglobal \$PASSTHRU;\nswitch(strtolower(\$PASSTHRU[0] ?? '')){\n\tdefault:\n\t\tsetView('default');\n\tbreak;\n}\n{$close}",
+		'functions'=>"{$open}\n//functions for the {$name} page\n{$close}",
+		'css'=>"/* {$name} page */",
+		'js'=>"/* {$name} page */"
+	);
+}
 //---------- begin function postEditXml---------------------------------------
 /**
 * @describe postEditXml is used to communicate with postedit.exe

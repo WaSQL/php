@@ -113,19 +113,20 @@ Some WaSQL layouts don't settle until a `resize` event fires — AJAX-loaded tab
 
 **The canonical `shot.js` (Appendix) performs the nudge automatically** right before every capture — it toggles the emulated width +1px then back, firing `resize`. So the sequence is simply **edit → PostEdit syncs → navigate/refresh → run `shot.js`**; the settle step can't be forgotten because it lives inside the helper. (Proof it matters: a page navigated at 800px can still report `window.innerWidth === 390` until a 1px nudge recomputes it.) If you ever screenshot the user's own visible window some other way, replicate the toggle via CDP `Browser.setWindowBounds` ({width: w+1} then {width: w}).
 
-## Adding a NEW page to a mirrored site (the mirror can't create records)
+## Adding a NEW page or template
 
-PostEdit only round-trips records that **already existed when it mirrored**. Writing a new file into `postEditFiles/{alias}/_pages/newpage/…` does nothing — there is no `_pages` row for it, so the watcher ignores it. And wamcp is read-only, so `INSERT` isn't available there either. The working sequence:
+```
+php workon.php {alias} --new-page=about,contact --template=Main
+php workon.php {alias} --new-template=Main --new-page=home
+php workon.php {alias} --new-page=about --title="About us" --permalink=about-us     (one that exists: only these settings change)
+```
+`workon.py` takes the same options. The site creates the records with starter content in every field, and the files appear in the mirror. A watcher that is already running downloads just the new ones, so edits in progress are safe. From then on, edit the files as usual.
 
-1. **Insert the `_pages` row directly** (a small `mysqli` script in the scratchpad; creds come from the host's `<database>` block in `config.xml`). Copy the column values from a sibling page — for an Imago-style site: `name`, `title`, `_template` (the UI template id, **not** 1), `page_type=0`, `postedit=1`, `synchronize=1`. Give **every** field (`body`/`controller`/`functions`/`css`/`js`) a non-empty stub: a field that is empty at mirror time never gets a file (see the empty-field rule above).
-2. **Author the five fields as files** named exactly as PostEdit names them — `{page}._pages.{field}.{id}.{ext}` — and push their contents into the row with the same script (`UPDATE _pages SET {field}=? WHERE _id={id}`). Also `UPDATE _pages SET css_min=null, js_min=null` so the bundles regenerate.
-3. **Restart the watcher** so it starts tracking the new record: kill the `postedit.php {alias}` process and relaunch it (see *Ensure the PostEdit watcher is running*). Its startup re-sync pulls the new page down into the mirror.
-   - ⚠️ **Wait for the re-sync to actually finish before writing anything** — on a full mirror it takes **minutes**, not seconds. Poll for the new page's file to appear (`postEditFiles/{alias}/_pages/{page}/{page}._pages.body.{id}.html`) rather than sleeping a fixed 30s and assuming. Until the watcher is tracking the record, files you write there are silently ignored: the DB keeps the stub, `_edate` never moves, and it looks exactly like a broken watcher. (Verified 2026-08-06: a page created mid-session stayed on its 9-byte stub through two restarts because each check came before the re-sync completed.)
-   - **Fallback when the mirror will not cooperate:** put the code in a page whose fields *already* sync and reach it with `loadDBFunctions('thatpage','functions')`. A shared helper library does not have to live in a page of its own.
-   - ⚠️ **Do not try to push page source through `dasql`.** Its transport mangles payloads: HTML-ish tags are stripped, `\n` becomes a literal `n`, and a bare `/` anywhere in the payload is a PHP syntax error — which also rules out plain base64 until you switch to a URL-safe alphabet and build paths with `chr(47)`. Use the `mysqli` script from step 1.
-4. **From that point the mirror is the source** — edit `postEditFiles/{alias}/_pages/{page}/…` and let it sync. Keep editing your scratchpad copies and you're maintaining a fork; diff before you copy anything over.
-
-Verify each step in the DB rather than assuming (`select length(functions) from _pages where name='…'`), and before restarting the watcher confirm every mirrored file you edited already matches the DB — the restart **deletes and re-downloads** the working files.
+- **Dev only by default.** A site that is not a staging site (`isDBStage()`) refuses unless you add `--live`. Ask the developer before using `--live`.
+- **New pages are public:** the starter controller has no login check. Add one for private pages.
+- `--template` takes a name or `_id`; without it a page gets template 1 (blank).
+- "does not support this yet" means the server needs newer WaSQL code. "did not pick up the new records" means the watcher was started before this feature existed: restart it.
+- The site itself (database, `config.xml` entry, `postedit.xml` alias) has to exist first.
 
 ## Database access (wamcp)
 

@@ -895,6 +895,13 @@ if(isset($_REQUEST['apimethod']) && strlen($_REQUEST['apimethod'])){
 			echo postEditXml($tables,$dbname,$encoding);
 			exit;
 		break;
+		case 'posteditnew':
+			//workon --new-page / --new-template
+			while(ob_get_level()){ob_end_clean();}
+			header('Content-type: application/json');
+			echo json_encode(postEditNew($_REQUEST),JSON_INVALID_UTF8_SUBSTITUTE);
+			exit;
+		break;
 		case 'posteditupload':
 			//upload
 			header('Content-type: text/plain');

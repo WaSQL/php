@@ -35,16 +35,19 @@ Exit code 0 on success, 2 if the page target could not be confirmed, 1 on a
 usage/setup error.
 """
 
+import html
 import json
 import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 IS_WIN = os.name == "nt"
@@ -209,6 +212,14 @@ OPTIONS
                      current WT window instead of opening another window)
   --no-chase         leave focus on the new watcher tab instead of handing it
                      back to the tab you were working in
+  --new-page=a,b     create these pages on the site first, then mirror them. For
+                     a page that exists, only the settings below are changed.
+                     Edit the mirrored files to change what a page does.
+  --new-template=a   create a template. New pages in the same command use it.
+  --template=NAME    template for --new-page (name or _id; default: 1, blank)
+  --title=TEXT       title for --new-page (one page at a time)
+  --permalink=TEXT   permalink for --new-page (one page at a time)
+  --live             allow creating on a site that is not a staging site
   --filter=a,b       explicit watcher filter(s) instead of the page name
   --no-filter        watcher syncs/watches ALL records - needed when you also
                      need the page's _templates record or other pages
@@ -533,6 +544,35 @@ def launch_detached(cmd, is_win, title=""):
         pass
 
 
+def new_records(site, fields):
+    """Create pages or templates through the site's own php/index.php, signed in the way postedit.php is.
+    site: name, apikey, username, insecure (plain http, as postedit.php does), skipsslcheck.
+    Returns the decoded answer: ok, error, records."""
+    data = {"apikey": site["apikey"], "username": site["username"], "_auth": 1, "apimethod": "posteditnew"}
+    data.update(fields)
+    url = "%s://%s/php/index.php" % ("http" if site["insecure"] == "1" else "https", site["name"])
+    context = ssl.create_default_context(cafile=os.path.join(ROOT, "php", "curl-ca-bundle.crt"))
+    if site["skipsslcheck"] not in ("", "0"):
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    try:
+        with urllib.request.urlopen(url, urllib.parse.urlencode(data).encode("utf-8"), timeout=30, context=context) as r:
+            body = r.read().decode("utf-8", "replace").strip()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+    except Exception as e:
+        return {"ok": 0, "error": "could not reach %s: %s" % (site["name"], getattr(e, "reason", e))}
+    try:
+        answer = json.loads(body)
+        if isinstance(answer, dict) and "ok" in answer:
+            return answer
+    except ValueError:
+        pass
+    if "authentication failed" in body.lower() or "loginform" in body.lower():
+        return {"ok": 0, "error": "the PostEdit login for this alias was refused"}
+    return {"ok": 0, "error": "%s does not support this yet. Update WaSQL on that server." % site["name"]}
+
+
 def filter_token(s):
     """Strip a page/filter down to a single shell-safe token."""
     s = str(s).split("?", 1)[0].lstrip("/")
@@ -697,6 +737,7 @@ def main():
     local_mode = alias.lower() == "wasql"
     host = None
     insecure = False
+    site = {}
     if local_mode:
         host = "localhost"
         do_watch = False
@@ -716,6 +757,9 @@ def main():
                 i = re.search(r'\binsecure\s*=\s*"([^"]*)"', attrs)
                 if i:
                     insecure = i.group(1) == "1"
+                for k in ("name", "apikey", "username", "insecure", "skipsslcheck"):
+                    v = re.search(r'\b' + k + r'\s*=\s*"([^"]*)"', attrs)
+                    site[k] = html.unescape(v.group(1)) if v else ""
                 break
         if host is None:
             fail("alias '%s' not found in postedit.xml" % alias)
@@ -726,6 +770,34 @@ def main():
     step("\u2022 alias   : %s%s%s" % (alias, "  (local framework mode)" if local_mode else "", "  (reshoot)" if reshoot_given else ""))
     step("\u2022 host    : %s%s" % (host, " (self-signed)" if insecure else ""))
     step("\u2022 url     : %s" % url)
+
+    # ---- new pages and templates ------------------------------------------------
+    # Done before the watcher starts, so its first sync already includes them.
+    created = []
+    for opt, table in (("new-template", "_templates"), ("new-page", "_pages")):
+        if opt not in opts:
+            continue
+        if opts[opt] is True or opts[opt].strip() == "":
+            fail("--%s needs a name, e.g. --%s=about" % (opt, opt))
+        if local_mode:
+            fail("--%s needs a PostEdit alias; 'wasql' is the framework itself" % opt)
+        fields = {"new_table": table, "new_names": opts[opt], "new_live": "1" if "live" in opts else "0"}
+        if table == "_pages":
+            for k in ("template", "title", "permalink"):
+                if k in opts and opts[k] is not True:
+                    fields["new_" + k] = opts[k]
+            if "new_template" not in fields and "new-template" in opts:
+                fields["new_template"] = opts["new-template"].split(",")[0].strip()
+        answer = new_records(site, fields)
+        if not answer.get("ok"):
+            fail("--%s: %s" % (opt, answer.get("error") or "failed"))
+        for r in answer["records"]:
+            step("\u2022 %s: %s %s (id %s)" % ("page    " if table == "_pages" else "template", r["name"], r["status"], r["_id"]))
+            created.append(r)
+    # a watcher limited to one page would not download the others
+    asked_filters = filters
+    if created and filters:
+        filters = list(dict.fromkeys(filters + [r["name"].lower() for r in created]))
 
     # ---- tab memory ------------------------------------------------------------
     tab_state_file = os.path.join(tempfile.gettempdir(), "wasql-workon-tab-%s.json" % sanitize(alias))
@@ -786,12 +858,25 @@ def main():
             watcher_running_filters = running_filters(watcher_cmd, alias)
             step("\u2022 watcher : running (pid %s, filters: %s)" % (
                 watcher_pid, "unknown" if watcher_running_filters is None else filter_label(watcher_running_filters)))
-            if isinstance(watcher_running_filters, list) and watcher_running_filters != filters:
+            if isinstance(watcher_running_filters, list) and watcher_running_filters != asked_filters:
                 step("  \u26a0  wanted filters: %s - the running watcher differs." % filter_label(filters))
                 if filters and not watcher_running_filters:
                     step("     (it's watching everything, which still covers '%s')" % "','".join(filters))
                 else:
                     step("     Stop it (Ctrl-C in its console) and re-run workon.py to re-filter.")
+            # Ask the running watcher to download what was just created. It deletes the file when done.
+            if created:
+                flag = os.path.join(ROOT, "postedit", "postedit_refresh_%s.txt" % re.sub(r"[^a-z0-9]+", "", alias, flags=re.IGNORECASE))
+                with open(flag, "w", encoding="utf-8") as f:
+                    f.write(",".join(r["name"] for r in created))
+                deadline = time.time() + 15
+                while os.path.exists(flag) and time.time() < deadline:
+                    time.sleep(0.25)
+                if os.path.exists(flag):
+                    os.unlink(flag)
+                    step("  \u26a0  the watcher did not pick up the new records. Stop it (Ctrl-C in its console) and re-run workon.py.")
+                else:
+                    step("\u2022 mirror  : new records downloaded")
         elif not do_watch:
             step("\u2022 watcher : NOT running (left alone; --no-watcher)")
         else:

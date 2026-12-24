@@ -5,9 +5,9 @@
 
 	Claims:	sub	user _id
 			aud	hash of the database name, so a token from one database is refused by another
-			use	auth, apikey, tauth, session or cookie - one kind is not accepted as another
+			use	auth, apikey, readsql, tauth, session or cookie - one kind is not accepted as another
 			ver	changes when the username or password changes, which cancels that user's tokens
-			iat, exp	on tauth, session and cookie tokens; auth and apikey tokens do not expire
+			iat, exp	on tauth, session and cookie tokens; auth, apikey and readsql tokens do not expire
 
 	The secret is $CONFIG['auth_secret'] (32 characters or more) when config.xml sets it. Otherwise a random one is
 	made on first use and kept in the _authkey table of each database. Deleting that row cancels every token.
@@ -92,7 +92,7 @@ function userTokenVersion($rec,$secret){
 * @exclude  - this function is for internal use only and thus excluded from the manual
 * @describe create a token
 * @param rec mixed - user record or _id. 0 is the current user
-* @param use string - auth, apikey, tauth, session or cookie
+* @param use string - auth, apikey, readsql (read-only SQL, php/aisql.php and wamcp only), tauth, session or cookie
 * @param [seconds] int - lifetime. 0 means it does not expire
 * @return string|null
 */
@@ -152,7 +152,7 @@ function userTokenUser($token,$use){
 	if(!isset($claims['sub'],$claims['aud'],$claims['use'],$claims['ver']) || !is_int($claims['sub'])){return $fail('claims');}
 	if($claims['use'] !== $use){return $fail('wrong kind');}
 	if($claims['aud'] !== userTokenAudience()){return $fail('other database');}
-	if($use != 'auth' && $use != 'apikey' && !isset($claims['exp'])){return $fail('no expiry');}
+	if(!in_array($use,array('auth','apikey','readsql')) && !isset($claims['exp'])){return $fail('no expiry');}
 	if(isset($claims['exp']) && time() >= $claims['exp']){return $fail('expired');}
 	$rec=getDBRecordById('_users',$claims['sub'],1);
 	if(!isset($rec['_id'])){return $fail('no such user');}

@@ -14,6 +14,8 @@
 [<?=posteditHostAlias($_SERVER['HTTP_HOST']);?>]
 db=<?=encodeHtml($CONFIG['database']);?>
 authkey=<span id="authkey_display">••••••••••••••••</span><span id="authkey_value" style="display:none;"><?=encodeHtml(userValue('_auth'));?></span>
+aikey=<?=encodeHtml(userTokenCreate(0,'readsql'));?>
+
 base_url=https://<?=encodeHtml($_SERVER['HTTP_HOST']);?>
 output_format=dos
 wamcp=true
@@ -30,10 +32,12 @@ wamcp=true
 	Possible host attributes and their explanations are as follows :
 	<ul style="list-style: revert;margin:revert;padding:revert;">
 		<li>db - this is the hostname you want to connect to. It should correlate to the host name in your config.xml file</li>
-		<li>authkey - your users auth key.</li>
+		<li>authkey - your users auth key. It can read and write, so keep it to yourself.</li>
+		<li>aikey - read-only SQL key for AI tools (WaMCP). It cannot change data or sign in. Changing your password cancels it.</li>
+		<li>insecure - set to 1 only for a server with a self-signed certificate, such as localhost</li>
 		<li>base_url - the webserver to call</li>
 		<li>output_format - dos,csv,json,xml,table or html</li>
-		<li>wamcp - set to true to make this database available to the WaMCP server</li>
+		<li>wamcp - set to true to make this database available to the WaMCP server. It also needs aikey</li>
 	</ul>
 </p>
 <p class="w_bold w_big"><span class="brand-sublimetext"></span> Sublime Text Integration</p>

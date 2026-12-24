@@ -12,6 +12,8 @@
 #	username,password
 #	email,password
 #	phone,password
+#	aikey=     read-only key that wamcp (AI tools) uses. DaSQL itself never uses it
+#	insecure=1 skips the certificate check, for a self-signed server such as localhost
 #There are three ways you can call dasql.py
 #	>python3 dasql.py msa
 #	>python3 dasql.py msa select name from table

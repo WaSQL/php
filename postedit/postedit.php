@@ -171,6 +171,7 @@ while(1){
 	shutdown_check();
 	//check for local changes
 	checkForChanges();
+	checkForNewRecords();
 	$countdown-=1;
 }
 exit;
@@ -406,7 +407,26 @@ function shutdown_check(){
 		submit sha1 of local files to server
 		Server responds with any files I need - new or changed
 */
-function writeFiles(){
+/**
+* @describe downloads pages workon created while this watcher is running. workon leaves their names in
+*	postedit_refresh_{alias}.txt. Files already here are not touched, so an edit in progress is safe.
+* @return void
+* @usage checkForNewRecords();
+*/
+function checkForNewRecords(){
+	global $postedit;
+	$afile="{$postedit['progpath']}/postedit_refresh_{$postedit['lock']}.txt";
+	clearstatcache(true,$afile);
+	if(!is_file($afile)){return;}
+	$names=array_filter(array_map('trim',explode(',',strtolower((string)file_get_contents($afile)))),'strlen');
+	//a watcher started for certain pages has to let the new ones through too
+	if(isset($postedit['filters'][0])){$postedit['filters']=array_values(array_unique(array_merge($postedit['filters'],$names)));}
+	echo '  getting new records: '.implode(', ',$names).PHP_EOL;
+	writeFiles(true);
+	//removing the file tells workon it is done
+	@unlink($afile);
+}
+function writeFiles($onlynew=false){
 	global $postedit;
 	$postedit['files']=array();
 	$json=posteditGetLocalShas();
@@ -652,15 +672,16 @@ function writeFiles(){
 			}
 			// If no detection matched, $ext retains its value from the switch statement above (lines 386-414)
 	    	$afile="{$path}/{$name}.{$info['table']}.{$field}.{$info['_id']}.{$ext}";
+	    	$idx=preg_replace('/\//',"\\",$afile);
+	    	if($onlynew && (isset($postedit['md5sha'][$idx]) || is_file($afile))){continue;}
 	    	file_put_contents($afile,$content);
 			$md5sha=md5_file($afile).sha1_file($afile);
-	    	$idx=preg_replace('/\//',"\\",$afile);
 	    	$postedit['md5sha'][$idx]=$md5sha;
 	    	unset($postedit['unsaved'][$idx]);
 		}
 	}
 	//check for editor command to run after writing files
-	if(!empty($postedit['ignoreeditor'])){
+	if($onlynew || !empty($postedit['ignoreeditor'])){
 		//--ignore-editor was passed on the command line - skip launching the editor
 	}
 	elseif(isset($postedit['editor']['command']) && is_array($postedit['editor']['command'])){

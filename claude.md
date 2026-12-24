@@ -28,6 +28,10 @@ Two startup phrases select how a session works: **"work on {alias} [page]"** (a 
 
 Once startup finishes: **"work on {alias} {page}"** hands off to **`postedit.md`**'s edit loop — mirror files under `postedit/postEditFiles/{alias}/...` are the source of truth for that site's page code (Read/Edit them directly), not wamcp; all logic stays in the DB, "never modify core" is in full force. **"work on wasql"** means editing core `php/`/`wfiles/` repo files directly — no mirror, no watcher, changes affect every site built on WaSQL, so change with care.
 
+**New pages and templates:** `php workon.php {alias} --new-page=about,contact --template=Main` (or `--new-template=Main`). Then edit the mirrored files. Dev sites only unless the developer approves `--live`. See `postedit.md`.
+
+**SQL:** you are read-only. Use the wamcp tools. **Never run `dasql.py`** or read `dasql/dasql.ini` or `postedit/postedit.xml`: they hold the developer's admin keys. For a change to data, give the developer the SQL.
+
 **⚠️ `workon.php` and `workon.py` must stay in sync.** Any fix, new flag, or behavior change made to one gets ported to the other in the same turn — never edit just one and move on (see `workon.md`).
 
 ## ⚠️ Gotchas that will bite you (skim before every task)
