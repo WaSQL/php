@@ -13,18 +13,17 @@
 <pre id="dasql_ini_entry" class="w_smaller w_gray" style="margin-top:0px;padding-top:0px;">
 [<?=posteditHostAlias($_SERVER['HTTP_HOST']);?>]
 db=<?=encodeHtml($CONFIG['database']);?>
-authkey=<span id="authkey_display">••••••••••••••••</span><span id="authkey_value" style="display:none;"><?=encodeHtml(userValue('_auth'));?></span>
-aikey=<?=encodeHtml(userTokenCreate(0,'readsql'));?>
-
+authkey=<span data-mask="1">••••••••••••••••</span><span data-secret="1" style="display:none;"><?=encodeHtml(userValue('_auth'));?></span>
+aikey=<span data-mask="1">••••••••••••••••</span><span data-secret="1" style="display:none;"><?=encodeHtml(userTokenCreate(0,'readsql'));?></span>
 base_url=https://<?=encodeHtml($_SERVER['HTTP_HOST']);?>
 output_format=dos
 wamcp=true
 </pre>
 <span style="margin-left:15px;" class="icon-copy w_bigger w_gray w_pointer" title="copy to clipboard" onclick="
-	var pre = document.getElementById('dasql_ini_entry');
-	var authValue = trim(getText('authkey_value'));
-	var fullText = trim(pre.innerText || pre.textContent);
-	fullText = fullText.replace('••••••••••••••••', authValue).replace(authValue, authValue);
+	//copy the real keys, not the dots shown on screen
+	var pre = document.getElementById('dasql_ini_entry').cloneNode(true);
+	pre.querySelectorAll('[data-mask]').forEach(function(el){el.remove();});
+	var fullText = pre.textContent.trim();
 	wacss.copy2Clipboard(fullText);
 "></span>
 </div>
