@@ -15,7 +15,11 @@ WaSQL is the only web development platform, that we are aware of, that lets you 
 Caveat: your web server has to support the languages you decide to write in.
 
 ## WaSQL License
-WaSQL is free for both personal and business use. Read the full license [here](license.md)
+WaSQL is open source under the [MIT license](license.md). You can use it, change it and share it, for personal or business use, as long as you keep the copyright notice.
+
+WaSQL also includes code written by other people, which keeps its own license. See [third-party licenses](third_party_licenses.md).
+
+"WaSQL" and "wasql.com" are trademarks of Steven Lloyd. The MIT license covers the code, not the name.
 
 ## Required Skills
 To use WaSQL effectively you need to know HTML5, CSS3, JavaScript, SQL, and one of the supported programming languages. At least a basic knowledge of PHP is also very helpful.
