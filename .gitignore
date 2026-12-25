@@ -43,3 +43,23 @@ LOCAL/
 # wconfig.py backups hold the same secrets as config.xml
 config.xml.bak-*
 gensecrets.txt
+# config.xml copies in any naming style, they hold the same secrets
+config.xml.bak*
+# database dumps written by the sh/ scripts
+/sh/*.sql
+/sh/*.sql.gz
+# rotated and debug logs
+/logs/*.log*
+/php/curl_debug.log
+# generated or machine-local files
+/php/composer.lock
+/videos/
+/temp/
+/w_min/
+/wasql_bugs.db*
+/website_grader.ini
+*.db-shm
+*.db-wal
+# fonts installed on one server only
+/wfiles/fonts/extras/merriweather.*
+/wfiles/fonts/extras/optima.*
