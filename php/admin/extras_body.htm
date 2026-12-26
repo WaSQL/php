@@ -1,0 +1,334 @@
+<view:no_access>
+<div class="w_danger">Only an admin can manage libraries.</div>
+</view:no_access>
+
+<view:known_option>
+<option value="<?=encodeHtml($lib['name']);?>" data-type="<?=encodeHtml($lib['type']);?>"><?=encodeHtml($lib['name']);?></option>
+</view:known_option>
+
+<view:default>
+<style>
+.xlib-card,.xlib-tabs{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+.xlib-card{border:1px solid #dbdbdb;border-radius:8px;padding:14px 16px;margin-bottom:16px;background:#fff;max-width:1100px;overflow-x:auto;}
+.xlib-card h3{margin:0 0 10px;font-size:1.05rem;font-weight:700;}
+.xlib-row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;}
+.xlib-row > div{flex:1 1 160px;min-width:0;}
+.xlib-row label{display:block;font-size:.85rem;color:#555;margin-bottom:3px;}
+.xlib-row input,.xlib-row select,.xlib-row textarea{width:100%;box-sizing:border-box;}
+.xlib-search{display:flex;gap:8px;margin:4px 0 12px;max-width:760px;}
+.xlib-search input{flex:1;min-width:0;}
+.xlib-result{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid #eee;max-width:760px;}
+.xlib-code{background:#f4f4f4;border-radius:4px;padding:2px 6px;font-family:Consolas,monospace;font-size:.85rem;}
+.xlib-hint{font-size:.85rem;color:#666;}
+.xlib-status{display:inline-block;padding:2px 8px;border-radius:10px;font-size:.8rem;white-space:nowrap;background:#eee;color:#333;}
+.xlib-status.is-danger{background:#b3261e;color:#fff;}
+.xlib-status.is-warning{background:#ffe08a;color:#4a3b00;}
+.xlib-status.is-success{background:#d7f0dd;color:#14532d;}
+.xlib-actions form{display:inline-block;margin:0 4px 4px 0;}
+.xlib-tabs{display:flex;gap:4px;border-bottom:1px solid #dbdbdb;margin-bottom:16px;max-width:1132px;}
+.xlib-tabs button{font:inherit;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;padding:10px 18px;cursor:pointer;color:#555;}
+.xlib-tabs button[aria-selected=true]{color:#111;border-bottom-color:#3273dc;}
+.xlib-count{background:#b3261e;color:#fff;border-radius:10px;padding:1px 7px;font-size:.75rem;margin-left:4px;}
+.xlib-count:empty{display:none;}
+.xlib-panel{display:none;}
+#extras_tabs[data-tab=js] .xlib-panel[data-kind=js],#extras_tabs[data-tab=css] .xlib-panel[data-kind=css],#extras_tabs[data-tab=php] .xlib-panel[data-kind=php]{display:block;}
+#extras_tabs[data-tab=php] #extras_register{display:none;}
+#extras_register summary{font-size:1.05rem;font-weight:700;cursor:pointer;}
+.xlib-table summary{cursor:pointer;}
+.xlib-table ul{margin:4px 0 0 18px;font-size:.85rem;}
+</style>
+<div class="wadmin-head" style="margin:16px 0;"><span class="icon-package"></span> Manage Libraries</div>
+<div class="xlib-hint" style="margin-bottom:12px;max-width:900px;">Register a css or js library for this site at a fixed version. WaSQL saves its own copy, so nothing is loaded from another site and nothing changes until you update it. Use the name in minifyJsFile(), minifyCssFile(), loadExtrasJs() or loadExtrasCss(). A registered library replaces the shipped one with the same name on this site only. These backend pages keep using the shipped ones.</div>
+<script>
+//show one kind of library (js, css or php). With no kind it redraws the tab that is open, after the lists reload
+function extrasTab(kind){
+	let box=document.getElementById('extras_tabs');
+	let changed=kind && kind!=box.dataset.tab;
+	if(kind){box.dataset.tab=kind;}
+	kind=box.dataset.tab;
+	box.querySelectorAll('[role=tab]').forEach(function(tab){
+		tab.setAttribute('aria-selected',tab.dataset.kind==kind?'true':'false');
+		let panel=box.querySelector('.xlib-panel[data-kind='+tab.dataset.kind+']');
+		let count=panel?panel.dataset.vulnerable:'0';
+		tab.querySelector('.xlib-count').textContent=count=='0'?'':count;
+	});
+	let known=document.getElementById('extras_known');
+	Array.from(known.options).forEach(function(option){
+		option.hidden=option.disabled=!!option.dataset.type && option.dataset.type!=kind;
+	});
+	if(changed && kind!='php'){
+		known.form.reset();
+		known.form.lib_type.value=kind;
+		document.getElementById('extras_lookup').textContent='';
+	}
+	return false;
+}
+</script>
+<div id="extras_tabs" data-tab="js">
+<div class="xlib-tabs" role="tablist" aria-label="Kind of library">
+	<button type="button" role="tab" data-kind="js" aria-selected="true" onclick="return extrasTab('js');">JavaScript <span class="xlib-count" title="With known vulnerabilities"></span></button>
+	<button type="button" role="tab" data-kind="css" aria-selected="false" onclick="return extrasTab('css');">CSS <span class="xlib-count" title="With known vulnerabilities"></span></button>
+	<button type="button" role="tab" data-kind="php" aria-selected="false" onclick="return extrasTab('php');">PHP <span class="xlib-count" title="With known vulnerabilities"></span></button>
+</div>
+<details class="xlib-card" id="extras_register">
+	<summary>Register a library</summary>
+	<form style="margin-top:12px;" method="post" action="/php/admin.php" data-setprocessing="extras_lookup" onsubmit="return wacss.ajaxPost(this,'extras_lookup');">
+		<input type="hidden" name="_menu" value="extras" />
+		<input type="hidden" name="func" value="search" />
+		<input type="hidden" name="lib_type" value="js" />
+		<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+		<label for="extras_query">What do you want to add? Type a name or what it does, or paste a link to the file.</label>
+		<div class="xlib-search">
+			<input type="text" id="extras_query" class="wacss_input" name="lib_query" maxlength="500" autocomplete="off" placeholder="For example: signature pad" oninput="this.form.lib_known.value='';" />
+			<button type="submit" class="wacss_button <?=configValue('admin_color');?>"><span class="icon-search" aria-hidden="true"></span> Search</button>
+		</div>
+		<label for="extras_known">Or pick a common one</label>
+		<select id="extras_known" class="wacss_select" name="lib_known" style="max-width:320px;" onchange="if(this.value){this.form.lib_query.value='';wacss.ajaxPost(this.form,'extras_lookup');}">
+			<option value="">Choose...</option>
+			<?=renderEach('known_option',$known,'lib');?>
+		</select>
+	</form>
+	<div id="extras_lookup" style="margin-top:12px;"></div>
+</details>
+<div id="extras_list"><?=renderView('list_body',$data,'data');?></div>
+</div>
+<form method="post" action="/php/admin.php" id="extras_autocheck" onsubmit="return wacss.ajaxPost(this,'extras_list');">
+	<input type="hidden" name="_menu" value="extras" />
+	<input type="hidden" name="func" value="check" />
+	<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+	<span data-onload="wacss.ajaxPost(document.getElementById('extras_autocheck'),'extras_list');"></span>
+</form>
+</view:default>
+
+<view:choice>
+<option value="<?=encodeHtml($file);?>"><?=encodeHtml($file);?></option>
+</view:choice>
+<view:note>
+<li><?=encodeHtml($note);?></li>
+</view:note>
+<view:check_result>
+<p><span class="xlib-status <?=$row['class'];?>"><?=$row['label'];?></span> Newest version: <?=$row['latest'];?> <?=$row['note'];?></p>
+<ul style="margin-left:18px;"><?=$row['vuln_html'];?></ul>
+</view:check_result>
+
+<view:lookup_error>
+<div class="w_danger"><?=encodeHtml($lookup['error']);?></div>
+</view:lookup_error>
+<view:result_known>
+<span class="xlib-status is-success">Known to work</span>
+</view:result_known>
+<view:result>
+<div class="xlib-result">
+	<div><b><?=encodeHtml($result['package']);?></b> <span class="xlib-hint"><?=encodeHtml($result['version']);?></span> <?=renderViewIf($result['known'],'result_known',$result,'result');?><div class="xlib-hint"><?=encodeHtml($result['about']);?></div></div>
+	<form method="post" action="/php/admin.php" data-setprocessing="extras_lookup" onsubmit="return wacss.ajaxPost(this,'extras_lookup');">
+		<input type="hidden" name="_menu" value="extras" />
+		<input type="hidden" name="func" value="lookup" />
+		<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+		<input type="hidden" name="lib_type" value="<?=encodeHtml($result['type']);?>" />
+		<input type="hidden" name="lib_name" value="<?=encodeHtml($result['name']);?>" />
+		<input type="hidden" name="lib_package" value="<?=encodeHtml($result['package']);?>" />
+		<button type="submit" class="wacss_button is-small" aria-label="Choose <?=encodeHtml($result['package']);?>">Choose</button>
+	</form>
+</div>
+</view:result>
+<view:search_error>
+<div class="w_danger"><?=encodeHtml($params['error']);?></div>
+</view:search_error>
+<view:search>
+<div data-onload="document.getElementById('extras_lookup').style.display='';"></div>
+<?=renderViewIf(strlen($search['error']),'search_error',$search);?>
+<?=renderEach('result',$search['results'],array('-alias'=>'result','type'=>$search['type']));?>
+</view:search>
+
+<view:choices_why>
+<div style="margin-bottom:6px;">WaSQL could not pick a file by itself: <?=encodeHtml($lookup['why']);?></div>
+</view:choices_why>
+<view:lookup_choices>
+<?=renderViewIf(strlen($lookup['why']),'choices_why',$lookup,'lookup');?>
+<form method="post" action="/php/admin.php" data-setprocessing="extras_lookup" onsubmit="return wacss.ajaxPost(this,'extras_lookup');">
+	<input type="hidden" name="_menu" value="extras" />
+	<input type="hidden" name="func" value="lookup" />
+	<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+	<input type="hidden" name="lib_type" value="<?=encodeHtml($lookup['type']);?>" />
+	<input type="hidden" name="lib_package" value="<?=encodeHtml($lookup['package']);?>" />
+	<input type="hidden" name="lib_name" value="<?=encodeHtml($lookup['name']);?>" />
+	<input type="hidden" name="lib_version" value="<?=encodeHtml($lookup['version']);?>" />
+	<label for="extras_choice">Files in <b><?=encodeHtml($lookup['package'].' '.$lookup['version']);?></b>, likeliest first</label>
+	<select id="extras_choice" class="wacss_select" name="lib_files" size="8" required style="width:100%;height:auto;max-width:760px;margin:6px 0;display:block;">
+		<?=renderEach('choice',$lookup['choices'],'file');?>
+	</select>
+	<button type="submit" class="wacss_button <?=configValue('admin_color');?>">Use this file</button>
+</form>
+</view:lookup_choices>
+<view:lookup_change>
+<details style="margin-top:12px;">
+	<summary class="xlib-hint" style="cursor:pointer;">Use a different version or file</summary>
+	<form style="margin-top:8px;" method="post" action="/php/admin.php" data-setprocessing="extras_lookup" onsubmit="return wacss.ajaxPost(this,'extras_lookup');">
+		<input type="hidden" name="_menu" value="extras" />
+		<input type="hidden" name="func" value="lookup" />
+		<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+		<input type="hidden" name="lib_type" value="<?=encodeHtml($lookup['type']);?>" />
+		<input type="hidden" name="lib_package" value="<?=encodeHtml($lookup['package']);?>" />
+		<input type="hidden" name="lib_name" value="<?=encodeHtml($lookup['name']);?>" />
+		<input type="hidden" name="lib_list" value="" />
+		<div class="xlib-row">
+			<div style="flex:0 1 160px;"><label for="extras_version">Version</label><input type="text" id="extras_version" class="wacss_input" name="lib_version" maxlength="50" value="<?=encodeHtml($lookup['version']);?>" /></div>
+			<div><label for="extras_files">Files, one per line, in the order they load</label><textarea id="extras_files" class="wacss_textarea" name="lib_files" rows="2"><?=encodeHtml($lookup['files']);?></textarea></div>
+		</div>
+		<button type="submit" class="wacss_button is-small">Look again</button>
+		<button type="submit" class="wacss_button is-small" onclick="this.form.lib_files.value='';this.form.lib_list.value='1';">Show all files</button>
+	</form>
+</details>
+</view:lookup_change>
+<view:lookup_preview>
+<form method="post" action="/php/admin.php" data-setprocessing="extras_list" onsubmit="document.getElementById('extras_lookup').style.display='none';return wacss.ajaxPost(this,'extras_list');">
+	<input type="hidden" name="_menu" value="extras" />
+	<input type="hidden" name="func" value="save" />
+	<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+	<input type="hidden" name="lib_type" value="<?=encodeHtml($lookup['type']);?>" />
+	<input type="hidden" name="lib_package" value="<?=encodeHtml($lookup['package']);?>" />
+	<input type="hidden" name="lib_version" value="<?=encodeHtml($lookup['version']);?>" />
+	<input type="hidden" name="lib_url" value="<?=encodeHtml($lookup['url']);?>" />
+	<input type="hidden" name="lib_files" value="<?=encodeHtml($lookup['files']);?>" />
+	<input type="hidden" name="lib_sha256" value="<?=encodeHtml($lookup['sha256']);?>" />
+	<div><b><?=encodeHtml($lookup['package'].' '.$lookup['version'].$lookup['url']);?></b>, <?=$lookup['size'];?></div>
+	<?=renderEach('check_result',$lookup['checks'],'row');?>
+	<ul class="xlib-hint" style="margin:4px 0 8px 18px;"><?=renderEach('note',$lookup['notes'],'note');?></ul>
+	<label for="extras_name">Name to use in your pages</label>
+	<div class="xlib-search">
+		<input type="text" id="extras_name" class="wacss_input" name="lib_name" maxlength="100" required value="<?=encodeHtml($lookup['name']);?>" oninput="document.getElementById('extras_example').textContent=this.value;" />
+		<button type="submit" class="wacss_button <?=configValue('admin_color');?>">Save and use it</button>
+	</div>
+	<div class="xlib-hint">To load it, add this to a page's controller: <span class="xlib-code">loadExtras<?=$lookup['type']=='css'?'Css':'Js';?>('<span id="extras_example"><?=encodeHtml($lookup['name']);?></span>');</span></div>
+</form>
+<?=renderViewIf(!strlen($lookup['url']),'lookup_change',$lookup,'lookup');?>
+</view:lookup_preview>
+
+<view:lookup>
+<div data-onload="document.getElementById('extras_lookup').style.display='';"></div>
+<?=renderViewIf(strlen($lookup['error']),'lookup_error',$lookup,'lookup');?>
+<?=renderViewIf(!strlen($lookup['error']) && count($lookup['choices']),'lookup_choices',$lookup,'lookup');?>
+<?=renderViewIf(!strlen($lookup['error']) && !count($lookup['choices']),'lookup_preview',$lookup,'lookup');?>
+</view:lookup>
+
+<view:button>
+<form method="post" action="/php/admin.php" data-setprocessing="extras_list" onsubmit="if(this.dataset.confirm && !confirm(this.dataset.confirm)){return false;}return wacss.ajaxPost(this,'extras_list');" data-confirm="<?=encodeHtml($btn['confirm']);?>">
+	<input type="hidden" name="_menu" value="extras" />
+	<input type="hidden" name="func" value="<?=$btn['func'];?>" />
+	<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+	<input type="hidden" name="lib_id" value="<?=$btn['id'];?>" />
+	<input type="hidden" name="lib_version" value="<?=$btn['version'] ?? '';?>" />
+	<button type="submit" class="wacss_button is-small"><?=$btn['label'];?></button>
+</form>
+</view:button>
+<view:status_plain>
+<span class="xlib-status <?=$row['class'];?>"><?=$row['label'];?></span><div class="xlib-hint"><?=$row['note'];?></div>
+</view:status_plain>
+<view:status_vulns>
+<details><summary><span class="xlib-status <?=$row['class'];?>"><?=$row['label'];?></span></summary><ul><?=$row['vuln_html'];?></ul></details>
+</view:status_vulns>
+<view:status>
+<?=renderViewIfElse($row['status']=='vulnerable','status_vulns','status_plain',$row,'row');?>
+</view:status>
+<view:registered_row>
+<tr>
+	<td><b><?=$row['name'];?></b><div class="xlib-hint"><?=$row['source'];?>, <?=$row['size'];?></div></td>
+	<td><?=$row['version'];?></td>
+	<td><?=$row['latest'];?></td>
+	<td><?=renderView('status',$row,'row');?></td>
+	<td class="xlib-actions">
+		<?=renderViewIf($row['can_update'],'button',array('func'=>'update','id'=>$row['id'],'label'=>'Update','confirm'=>$row['confirm']),'btn');?>
+		<?=renderViewIf($row['can_rollback'],'button',array('func'=>'rollback','id'=>$row['id'],'label'=>'Roll back to '.$row['old_version'],'confirm'=>'Go back to the version used before?'),'btn');?>
+		<?=renderView('button',array('func'=>'remove','id'=>$row['id'],'label'=>'Remove','confirm'=>'Remove this library? Pages go back to the shipped copy, if there is one.'),'btn');?>
+	</td>
+</tr>
+</view:registered_row>
+<view:registered_none>
+<div class="xlib-hint">Nothing registered yet. This site uses the shipped copies below.</div>
+</view:registered_none>
+<view:registered_table>
+<table class="wacss_table is-striped xlib-table" style="width:100%;">
+	<thead><tr><th>Library</th><th>Version</th><th>Newest</th><th>Status</th><th>Actions</th></tr></thead>
+	<tbody><?=renderEach('registered_row',$rows,'row');?></tbody>
+</table>
+</view:registered_table>
+<view:prompt_button>
+<button type="button" class="wacss_button is-small" data-prompt="<?=encodeHtml($row['prompt']);?>" onclick="wacss.copy2Clipboard(this.dataset.prompt,'Copied. Paste it into Claude Code.');return false;">Copy update prompt</button>
+</view:prompt_button>
+<view:shipped_row>
+<tr>
+	<td><b><?=$row['name'];?></b><div class="xlib-hint"><?=$row['retire'];?></div></td>
+	<td><?=$row['version'];?></td>
+	<td><?=$row['latest'];?><div class="xlib-hint"><?=$row['offer_note'];?></div></td>
+	<td><?=renderView('status',$row,'row');?></td>
+	<td class="xlib-actions">
+		<?=renderViewIf($row['can_install'],'button',array('func'=>'install','id'=>$row['manifest_id'],'version'=>$row['offer'],'label'=>'Use '.$row['offer'].' on this site','confirm'=>$row['confirm']),'btn');?>
+		<?=renderViewIf($row['can_prompt'],'prompt_button',$row,'row');?>
+		<div class="xlib-hint"><?=$row['action_note'];?></div>
+	</td>
+</tr>
+</view:shipped_row>
+<view:unpinned_row>
+<tr><td style="word-break:break-all;"><?=$row['url'];?></td><td><?=$row['used'];?></td></tr>
+</view:unpinned_row>
+<view:unpinned_table>
+<div class="xlib-card">
+	<h3>Loaded straight from the web</h3>
+	<div class="xlib-hint">These can change without notice. Register the address above to keep a fixed copy. Leave services such as Google Maps as they are.</div>
+	<table class="wacss_table is-striped" style="width:100%;">
+		<thead><tr><th>Address</th><th>Used by</th></tr></thead>
+		<tbody><?=renderEach('unpinned_row',$rows,'row');?></tbody>
+	</table>
+</div>
+</view:unpinned_table>
+<view:msg_error>
+<div class="w_danger" role="alert" style="margin-bottom:10px;"><?=encodeHtml($params['text']);?></div>
+</view:msg_error>
+<view:msg_ok>
+<div class="w_success" role="status" style="margin-bottom:10px;"><?=encodeHtml($params['text']);?></div>
+</view:msg_ok>
+
+<view:panel_registered>
+<div class="xlib-card">
+	<h3>Registered on this site</h3>
+	<?=renderViewIfElse(count($panel['registered']),'registered_table','registered_none',$panel['registered'],'rows');?>
+</div>
+</view:panel_registered>
+<view:shipped_site_hint>
+Shared by every site on this server. The buttons switch only this site to a newer version.
+</view:shipped_site_hint>
+<view:shipped_php_hint>
+Shared by every site on this server and updated with WaSQL. Several hold our own fixes for newer PHP versions, so they can't be swapped from here. Copy the prompt and paste it into Claude Code to have one updated in WaSQL itself.
+</view:shipped_php_hint>
+<view:panel>
+<div class="xlib-panel" role="tabpanel" data-kind="<?=$panel['kind'];?>" data-vulnerable="<?=$panel['vulnerable'];?>">
+	<?=renderViewIf($panel['kind']!='php','panel_registered',$panel,'panel');?>
+	<?=renderViewIf(count($panel['unpinned']),'unpinned_table',$panel['unpinned'],'rows');?>
+	<div class="xlib-card">
+		<h3>Shipped with WaSQL</h3>
+		<div class="xlib-hint" style="margin-bottom:8px;"><?=renderViewIfElse($panel['kind']=='php','shipped_php_hint','shipped_site_hint',$panel,'panel');?></div>
+		<form method="post" action="/php/admin.php" data-setprocessing="extras_list" onsubmit="return wacss.ajaxPost(this,'extras_list');" style="margin-bottom:8px;">
+			<input type="hidden" name="_menu" value="extras" />
+			<input type="hidden" name="func" value="check" />
+			<input type="hidden" name="force" value="1" />
+			<input type="hidden" name="lib_token" value="<?=extrasToken();?>" />
+			<button type="submit" class="wacss_button is-small">Check now</button>
+		</form>
+		<table class="wacss_table is-striped xlib-table" style="width:100%;">
+			<thead><tr><th>Library</th><th>Version</th><th>Newest</th><th>Status</th><th>Actions</th></tr></thead>
+			<tbody><?=renderEach('shipped_row',$panel['shipped'],'row');?></tbody>
+		</table>
+	</div>
+</div>
+</view:panel>
+
+<view:list>
+<?=renderView('list_body',$data,'data');?>
+</view:list>
+
+<view:list_body>
+<?=renderViewIf(strlen($data['error']),'msg_error',array('text'=>$data['error']));?>
+<?=renderViewIf(strlen($data['message']),'msg_ok',array('text'=>$data['message']));?>
+<div data-onload="extrasTab();"></div>
+<?=renderEach('panel',$data['panels'],'panel');?>
+</view:list_body>

@@ -267,7 +267,7 @@ function stripeListCustomers($params=array()){
 		}
 	}
 	try{
-		$auth=\Stripe\Stripe\Stripe::setApiKey($params['apikey']);
+		$auth=\Stripe\Stripe::setApiKey($params['apikey']);
 		unset($params['apikey']);
 		$response=\Stripe\Customer::all($params);
 	}

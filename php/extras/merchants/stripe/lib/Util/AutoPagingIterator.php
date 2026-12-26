@@ -15,11 +15,13 @@ class AutoPagingIterator implements \Iterator
         $this->params = $params;
     }
 
+    #[\ReturnTypeWillChange]
     public function rewind()
     {
         // Actually rewinding would require making a copy of the original page.
     }
 
+    #[\ReturnTypeWillChange]
     public function current()
     {
         $item = current($this->page->data);
@@ -28,11 +30,13 @@ class AutoPagingIterator implements \Iterator
         return $item;
     }
 
+    #[\ReturnTypeWillChange]
     public function key()
     {
         return key($this->page->data) + $this->pageOffset;
     }
 
+    #[\ReturnTypeWillChange]
     public function next()
     {
         $item = next($this->page->data);
@@ -52,6 +56,7 @@ class AutoPagingIterator implements \Iterator
         }
     }
 
+    #[\ReturnTypeWillChange]
     public function valid()
     {
         $key = key($this->page->data);

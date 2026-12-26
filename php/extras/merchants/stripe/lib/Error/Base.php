@@ -6,6 +6,15 @@ use Exception;
 
 abstract class Base extends Exception
 {
+    public $httpStatus;
+    public $httpBody;
+    public $jsonBody;
+    public $httpHeaders;
+    public $requestId;
+    public $stripeParam;
+    public $stripeCode;
+    public $declineCode;
+
     public function __construct(
         $message,
         $httpStatus = null,

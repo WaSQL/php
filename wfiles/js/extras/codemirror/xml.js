@@ -1,5 +1,5 @@
 // CodeMirror, copyright (c) by Marijn Haverbeke and others
-// Distributed under an MIT license: https://codemirror.net/LICENSE
+// Distributed under an MIT license: https://codemirror.net/5/LICENSE
 
 (function(mod) {
   if (typeof exports == "object" && typeof module == "object") // CommonJS
@@ -79,7 +79,7 @@ CodeMirror.defineMode("xml", function(editorConf, config_) {
           if (stream.match("CDATA[")) return chain(inBlock("atom", "]]>"));
           else return null;
         } else if (stream.match("--")) {
-          return chain(inBlock("comment", "-->"));
+          return chain(inBlock("comment", /^--!?>/));
         } else if (stream.match("DOCTYPE", true, true)) {
           stream.eatWhile(/[\w\._\-]/);
           return chain(doctype(1));

@@ -357,7 +357,7 @@
                         break;
                 }
             } else {
-                output.push("__ret.push('"+toc.replace(/\'/g, "\\'")+"');");
+                output.push("__ret.push('"+toc.replace(/\\n/g, '\n').replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n')+"');");
             }
             i = i + 1;
         }

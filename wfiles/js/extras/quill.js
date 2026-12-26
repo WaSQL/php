@@ -9493,7 +9493,7 @@ var Toolbar = function (_Module) {
           } else if (!Array.isArray(formats[format])) {
             var value = formats[format];
             if (typeof value === 'string') {
-              value = value.replace(/\"/g, '\\"');
+              value = value.replace(/[\\"]/g, '\\$&');
             }
             option = input.querySelector('option[value="' + value + '"]');
           }

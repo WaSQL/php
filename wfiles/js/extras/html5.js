@@ -1,3 +1,13 @@
+//keeps a copy of what is inside the drop area, so it can be put back when the upload is done
+function fileUploadCopy(from, to) {
+    if (void 0 != from.value) {
+        to.textContent = from.value;
+        return;
+    }
+    from.childNodes.forEach(function(node) {
+        to.appendChild(node.cloneNode(true));
+    });
+}
 function fileUploadBehavior(t, e) {
     eventCancel(t);
     var i = t.dataTransfer.files;
@@ -5,7 +15,7 @@ function fileUploadBehavior(t, e) {
     e = getObject(e);
     var o = e.id + "_original",
         n = document.createElement("div");
-    if (n.style.display = "none", n.innerHTML = getText(e), n.setAttribute("id", o), e.parentNode.appendChild(n), setText(e, "Preparing to Upload " + filecount + " Files..."), void 0 != e.getAttribute("_max")) {
+    if (n.style.display = "none", fileUploadCopy(e, n), n.setAttribute("id", o), e.parentNode.appendChild(n), setText(e, "Preparing to Upload " + filecount + " Files..."), void 0 != e.getAttribute("_max")) {
         var r = Math.round(e.getAttribute("_max"));
         if (filecount > r) {
             var s = "You can only upload " + r + "files at a time.";

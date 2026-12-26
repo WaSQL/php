@@ -1377,6 +1377,8 @@ A site can register its own css/js library at a fixed version. WaSQL stores a co
 - Shipped libraries and their versions are listed in `php/schema/extras.json`. Update it when a shipped file changes. `"action":"retire"` means the file is going to be removed.
 - `php wasql_extras.php` (dry run) and `--apply` copy retiring libraries into the sites that use them. Run it on every server before pulling a release that deletes them.
 - Core lookup: `wasqlGetExtra($name,$type)` in `php/wasql.php`.
+- **Shipped libraries, Actions column:** js/css rows have a button that registers a newer version on this site only (newest in the same major line, else the newest with a warning). PHP rows have **Copy update prompt** instead: those files are shared, tracked by git, and hold our own PHP 8 fixes, so they are only updated in the repo. Betas are never offered.
+- **`php/schema/extras.json` flags:** `custom` = our copy has our own changes (no button), `patched` = OSV ids fixed by hand in our copy (not counted, no button), `use_instead` = name of the library that replaces it.
 
 ## Okta login (OpenID Connect; OKTA and OKTA+LDAP)
 `php/extras/okta.php` signs people in with OpenID Connect; `userOktaAuth()` in `php/user.php` matches them to `_users`. SAML (SimpleSAMLphp) was removed 2026-12-26.

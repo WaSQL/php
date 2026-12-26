@@ -555,7 +555,7 @@
                     }
                     var block = filter[0];
                     unfilteredSheet = trim(unfilteredSheet.replace(block, ""));
-                    var selectorText = trim(selectorRegex.exec(block)[0].replace("{", ""));
+                    var selectorText = trim(selectorRegex.exec(block)[0].replace(/\{/g, ""));
 
                     // Checking if the user wanted to deactivate the default behavior
                     if (block.replace(/\s/g, "").indexOf("touch-action:none") != -1) {
