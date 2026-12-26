@@ -221,14 +221,23 @@ function chatAjaxSubmitForm(frm,div){
 
 }
 function chatShowAttachment(span){
-	let src=document.app_chat_form[span.dataset.src].value;
-	htm='<div style="padding:5px 8px;"><img src="'+src+'" alt="" style="max-width:1000px;max-height:800px;" /></div>';
-	wacss.modalPopup(htm,'Image Viewer',{overlay:1});
-	return false;
+	return chatImageViewer(document.app_chat_form[span.dataset.src].value);
 }
 function chatExpandImage(img){
-	htm='<div style="padding:5px 8px;"><img src="'+img.src+'" alt="" style="max-width:1000px;max-height:800px;" /></div>';
-	wacss.modalPopup(htm,'Image Viewer',{overlay:1});
+	return chatImageViewer(img.src);
+}
+/**
+ * @describe shows an image in a popup. The image is built as an element, so the browser escapes the address.
+ * @param src string
+ * @return boolean false
+ */
+function chatImageViewer(src){
+	let img=document.createElement('img');
+	img.src=src;
+	img.alt='';
+	img.style.maxWidth='1000px';
+	img.style.maxHeight='800px';
+	wacss.modalPopup('<div style="padding:5px 8px;">'+img.outerHTML+'</div>','Image Viewer',{overlay:1});
 	return false;
 }
 function chatMessagesLoaded(){

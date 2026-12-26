@@ -66,7 +66,8 @@ switch(strtolower($PASSTHRU[0])){
 	break;
 	case 'app_chat_edit_processed':
 		$id=(integer)$PASSTHRU[1];
-		$rec=getDBRecordById('app_chat',$id);
+		$rec=chatGetOwnMessage($id);
+		$rec['msg']=isset($rec['msg'])?encodeHtml($rec['msg']):'';
 		setView('message_edit_processed',1);
 		return;
 	break;

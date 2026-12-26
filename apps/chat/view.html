@@ -37,8 +37,8 @@
 <view:message>
 	<div style="display:flex;align-items: center;">
 		<div>
-			<view:pic><div><img src="<?=$message['msg_from_photo'];?>" alt="" style="margin-right:5px;border-radius: 13px;width:24px;height:24px;"></span></div></view:pic>
-			<view:nopic><div><span class="icon-user" style="margin-right:5px;color:<?=$message['msg_from_color'];?>E6;"></span></div></view:nopic>
+			<view:pic><div><img src="<?=encodeHtml($message['msg_from_photo']);?>" alt="" style="margin-right:5px;border-radius: 13px;width:24px;height:24px;"></span></div></view:pic>
+			<view:nopic><div><span class="icon-user" style="margin-right:5px;color:<?=encodeHtml($message['msg_from_color']);?>E6;"></span></div></view:nopic>
 			<?=renderViewIfElse(strlen($message['msg_from_photo']),'pic','nopic',$message,'message');?>
 			
 			<div><span class="<?=$message['msg_icon'];?>" style="margin-right:5px;"></span></div>
@@ -53,20 +53,20 @@
 			<?=renderViewIf($message['_cuser']==$USER['_id'],'user_actions',$message,'message');?>
 			<div style="display:flex;flex-direction: row;">
 				<div>
-					<div class="w_nowrap"><span class="chat_message_from"><?=$message['msg_from_name'];?></span> <span class="chat_message_timestamp" title="<?=$message['_cdate'];?>"><?=date('n/j h:i a',strtotime($message['_cdate']));?></span></div>
+					<div class="w_nowrap"><span class="chat_message_from"><?=encodeHtml($message['msg_from_name']);?></span> <span class="chat_message_timestamp" title="<?=$message['_cdate'];?>"><?=date('n/j h:i a',strtotime($message['_cdate']));?></span></div>
 					<div class="chat_message_text" id="chat_message_<?=$message['_id'];?>"><?=$message['msg'];?></div>
 				</div>
 				<div style="display:flex;align-items: center;margin-left:5px;flex-wrap:wrap;">
 				<view:images>
 					<view:image>
-						<img src="<?=$image;?>" class="w_pointer" title="click to enlarge" onclick="chatExpandImage(this);" alt="" style="margin-left:5px;max-height:150px;max-width:150px;" />
+						<img src="<?=encodeHtml($image);?>" class="w_pointer" title="click to enlarge" onclick="chatExpandImage(this);" alt="" style="margin-left:5px;max-height:150px;max-width:150px;" />
 					</view:image>
 					<?=renderEach('image',$images,'image');?>
 				</view:images>
 				<?=renderViewIf(isset($message['extras']['attachments']['image'][0]),'images',$message['extras']['attachments']['image'],'images');?>
 				<view:audios>
 					<view:audio>
-						<audio controls src="<?=$audio;?>" style="margin-left:5px;max-height:150px;" />
+						<audio controls src="<?=encodeHtml($audio);?>" style="margin-left:5px;max-height:150px;" />
 					</view:audio>
 					<?=renderEach('audio',$audios,'audio');?>
 				</view:audios>
@@ -74,7 +74,7 @@
 				<view:videos>
 					<view:video>
 						<video controls style="margin-left:5px;max-height:150px;">
-							<source src="<?=$video;?>" />
+							<source src="<?=encodeHtml($video);?>" />
 						</video>
 					</view:video>
 					<?=renderEach('video',$videos,'video');?>
@@ -82,7 +82,7 @@
 				<?=renderViewIf(isset($message['extras']['attachments']['video'][0]),'videos',$message['extras']['attachments']['video'],'videos');?>
 				<view:files>
 					<view:file>
-						<a href="<?=$file;?>" class="chat_message_file"><span class="icon-download"></span> <?=getFileName($file);?></a>
+						<a href="<?=encodeHtml($file);?>" class="chat_message_file"><span class="icon-download"></span> <?=encodeHtml(getFileName($file));?></a>
 					</view:file>
 					<?=renderEach('file',$files,'file');?>
 				</view:files>

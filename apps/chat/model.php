@@ -3,8 +3,35 @@
 <div style="border-left:1px solid #ccc;flex-grow:1;"><?=chatFileField();?></div>
 */
 
+/**
+* @describe true when a chat attachment must be refused: anything a server could run, plus html, svg, and xml since those run script when opened
+* @param name string - file name without a path
+* @return boolean
+* @usage if(chatDangerousFile($file)){...refuse...}
+*/
+function chatDangerousFile($name){
+	if(commonUploadDangerousName($name)){return true;}
+	$parts=preg_split('/[.+]/',strtolower($name));
+	array_shift($parts);
+	$active=array('htm','html','xhtml','xht','mht','mhtml','svg','svgz','xml','xsl','xslt');
+	return count(array_intersect($parts,$active)) > 0;
+}
+/**
+* @describe returns a chat message if the current user wrote it
+* @param id integer
+* @return array - the record, or an empty array
+* @usage $rec=chatGetOwnMessage($id);
+*/
+function chatGetOwnMessage($id){
+	global $USER;
+	$id=(int)$id;
+	$rec=getDBRecord(array('-table'=>'app_chat','-where'=>"_id={$id} and _cuser={$USER['_id']}"));
+	return is_array($rec)?$rec:array();
+}
 function chatEditMessage($id){
 	global $APP;
+	$rec=chatGetOwnMessage($id);
+	if(!isset($rec['_id'])){return '';}
 	$opts=array(
 		'-table'=>'app_chat',
 		'_id'=>$id,
@@ -50,7 +77,6 @@ function chatConfigForm(){
 function chatCheckForNewMessages($last){
 	global $USER;
 	global $APP;
-	$msg_to=(integer)$msg_to;
 	$opts=array(
 		'-table'=>'app_chat',
 		'-where'=>"active=1 and _id > {$last} and (msg_to in (0,{$USER['_id']}) or msg_from={$USER['_id']}) and msg_group='{$APP['-group']}'",
@@ -61,7 +87,8 @@ function chatAddMessage($params){
 	global $USER;
 	global $APP;
 	$msg=stripslashes($params['msg']);
-	$msg_to=(integer)$msg_to;
+	//0 or blank = everyone
+	$msg_to=isset($params['msg_to'])?(int)$params['msg_to']:0;
 	$addopts=array(
 		'-table'=>'app_chat',
 		'msg_from'=>$USER['_id'],
@@ -106,7 +133,7 @@ function chatAddMessage($params){
             	$ftype='file';
             }
 			if(!isset($ext) || !strlen($ext)){
-				echo "invalid type: {$type}<br>";
+				echo "invalid type: ".encodeHtml($type)."<br>";
 				continue;
 			}
 			$crc=encodeCRC($encodedString);
@@ -115,6 +142,12 @@ function chatAddMessage($params){
 				$file.="_{$crc}.{$ext}";
 			}
 			else{$file="{$k}_{$crc}.{$ext}";}
+			//the name, key, and type all come from the request: keep it in this folder and refuse types that can run code
+			$file=commonUploadSafeName($file);
+			if(chatDangerousFile($file)){
+				echo "file type not allowed: ".encodeHtml($file)."<br>";
+				continue;
+			}
 			$decoded=base64_decode($encodedString);
 			$afile="{$path}/{$file}";
 			//remove the file if it exists already
@@ -241,6 +274,8 @@ function chatGetMessages($offset=0){
 			}
 			
 		}
+		//escape before -message_eval so it can still add its own html
+		$recs[$i]['msg']=encodeHtml($rec['msg']);
 		if(isset($APP['-message_eval']) && function_exists($APP['-message_eval'])){
 			$recs[$i]=call_user_func($APP['-message_eval'],$recs[$i]);
 		}
