@@ -1026,6 +1026,122 @@ const wacss = {
 		p.querySelector('input[type="checkbox"]').checked=false;
 	},
 	/**
+	* @name wacss.encodeHtml
+	* @describe escapes text so it can be placed inside html or a quoted attribute
+	* @param str string
+	* @return string
+	* @usage htm='<b>'+wacss.encodeHtml(name)+'</b>';
+	*/
+	encodeHtml: function(str){
+		if(undefined==str || null===str){return '';}
+		return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+	},
+	/**
+	* @name wacss.isSafeUrl
+	* @describe returns false for urls that can run code (javascript:, vbscript:, most data: urls)
+	* @param url string
+	* @param tag string - optional tag name the url is used on. img, audio, video, and source also allow media data: urls
+	* @return boolean
+	* @usage if(wacss.isSafeUrl(url)){...}
+	*/
+	isSafeUrl: function(url,tag=''){
+		//browsers ignore control characters and whitespace in the scheme, so remove them before checking
+		let u=String(url).replace(/[\u0000-\u0020\u007f-\u00a0\u2028\u2029]/g,'').toLowerCase();
+		let m=u.match(/^([a-z][a-z0-9+.\-]*):/);
+		if(!m){return true;}
+		tag=tag.toLowerCase();
+		if(m[1]=='http' || m[1]=='https'){return true;}
+		if(tag=='iframe' || tag=='embed'){return false;}
+		if(m[1]=='data'){
+			return ['img','image','audio','video','source'].includes(tag) && /^data:(image|audio|video)\//.test(u);
+		}
+		return ['mailto','tel','sms','ftp','blob','cid'].includes(m[1]);
+	},
+	/**
+	* @name wacss.setSafeHtml
+	* @describe sets the contents of an element to html after removing anything that can run code.
+	* @describe The cleaned nodes are moved into place, not turned back into a string and parsed again.
+	* @param el element
+	* @param htm string
+	* @param mode string - 'text' (default) keeps simple formatting, images, and icons - use for titles and tooltips.
+	* @param mode string - 'editor' keeps everything except code - use for stored rich text
+	* @return integer - number of tags and attributes removed
+	* @usage wacss.setSafeHtml(el,title);
+	*/
+	setSafeHtml: function(el,htm,mode='text'){
+		//a template is inert: scripts do not run and images do not load while it is being cleaned
+		let tpl=document.createElement('template');
+		tpl.innerHTML=(undefined==htm || null===htm)?'':String(htm);
+		//tags that are removed along with their contents
+		let blocked=['script','noscript','template','object','applet','base','meta','link','frame','frameset','math','foreignobject','animate','animatemotion','animatetransform','set','plaintext','xmp','noembed','noframes'];
+		if(mode!='editor'){blocked.push('style','iframe','embed','textarea','select','option');}
+		//text mode: any other tag that is not in this list is replaced by its contents
+		let allowed=['a','abbr','b','bdi','bdo','big','blockquote','br','center','cite','code','dd','del','dfn','div','dl','dt','em','figcaption','figure','font','h1','h2','h3','h4','h5','h6','hr','i','img','ins','kbd','label','li','mark','ol','p','picture','pre','q','s','samp','small','source','span','strike','strong','sub','sup','table','tbody','td','tfoot','th','thead','time','tr','tt','u','ul','var','wbr','svg','g','path','circle','ellipse','line','polyline','polygon','rect','defs','lineargradient','radialgradient','stop','clippath','symbol','use','text','tspan','title','desc'];
+		let urls=['href','xlink:href','src','action','formaction','data','poster','background','cite','ping'];
+		//read through the prototypes - a form with an input named "attributes" or "firstChild" would hide the real ones
+		let get=function(node,prop){return Object.getOwnPropertyDescriptor(Node.prototype,prop).get.call(node);};
+		let ep=Element.prototype;
+		let removed=0;
+		let nodes=tpl.content.querySelectorAll('*');
+		for(let i=0;i<nodes.length;i++){
+			let node=nodes[i];
+			let tag=get(node,'nodeName').toLowerCase();
+			if(blocked.includes(tag)){
+				ep.remove.call(node);
+				removed++;
+				continue;
+			}
+			if(mode!='editor' && !allowed.includes(tag)){
+				let child;
+				while(child=get(node,'firstChild')){ep.before.call(node,child);}
+				ep.remove.call(node);
+				removed++;
+				continue;
+			}
+			let names=ep.getAttributeNames.call(node);
+			for(let n=0;n<names.length;n++){
+				let name=names[n].toLowerCase();
+				let val=ep.getAttribute.call(node,names[n]) || '';
+				let bad=false;
+				//onclick, etc. and the WaSQL attributes that are run as code: data-onload, data-onfile, _ondrop, ...
+				if(/^(data-)?_?(wacss[_\-]?)?on/.test(name)){bad=true;}
+				else if(/^(data-)?(function|callback|end|navigate.*)$/.test(name)){bad=true;}
+				else if(name=='srcdoc'){bad=true;}
+				else if(/^(data-)?behavior$/.test(name)){bad=/[^\w\s,;:\-]/.test(val);}
+				else if(['data-tooltip','data-tip','data-hover'].includes(name)){bad=/^\s*js:/i.test(val);}
+				else if(urls.includes(name)){bad=!wacss.isSafeUrl(val,tag);}
+				//<img name="body"> would replace document.body, so names that match a document property are removed
+				else if(name=='name' || name=='id'){bad=val in Document.prototype;}
+				if(mode!='editor' && name.indexOf('data-')==0){bad=true;}
+				if(bad){
+					ep.removeAttribute.call(node,names[n]);
+					removed++;
+				}
+			}
+		}
+		el.replaceChildren(tpl.content);
+		return removed;
+	},
+	/**
+	* @name wacss.setEditorHtml
+	* @describe loads stored html into a wacssedit editor without letting it run code.
+	* @describe add data-sanitize="0" to the textarea to load it untouched - only when everyone who can write the content is trusted
+	* @param editor element - the contenteditable div
+	* @param htm string
+	* @return void
+	* @usage wacss.setEditorHtml(div,textarea.value);
+	*/
+	setEditorHtml: function(editor,htm){
+		if(editor.dataset.sanitize==='0'){
+			editor.innerHTML=htm;
+			return;
+		}
+		let removed=wacss.setSafeHtml(editor,htm,'editor');
+		if(removed > 0){
+			console.warn('wacssedit: removed '+removed+' tag(s) or attribute(s) that can run code. They will be gone from the content if it is edited and saved.');
+		}
+	},
+	/**
 	* @name wacss.createCenterpop
 	* @describe creates an html centerpop object and returns the content element
 	* @param title string
@@ -1039,7 +1155,7 @@ const wacss = {
 		let cp=wacss.getObject('wacss_centerpop'+x);
 		if(undefined != cp){
 			let cpt_txt=cp.querySelector('.wacss_centerpop_title_text');
-			if(undefined != cpt_txt){cpt_txt.innerHTML=title;}
+			if(undefined != cpt_txt){wacss.setSafeHtml(cpt_txt,title);}
 			return cp;
 		}
 		//centerpop
@@ -1054,7 +1170,7 @@ const wacss = {
 		let cpt_text=document.createElement('div');
 		cpt_text.style.flex=1;
 		cpt_text.className='wacss_centerpop_title_text';
-		cpt_text.innerHTML=title;
+		wacss.setSafeHtml(cpt_text,title);
 		cpt.appendChild(cpt_text);
 		//title processing
 		let cpt_processing=document.createElement('div');
@@ -1530,13 +1646,15 @@ const wacss = {
 				htm=htm+'<tr><th>Name</th><th>Size</th></tr>';
 				for(let f=0;f<fcnt;f++){
 					tsize=tsize+files[f].size;
-					htm=htm+'<tr><td><a style="max-width:250px;overflow:hidden;text-overflow: ellipsis;white-space:nowrap;" href="'+files[f].name+'" title="'+files[f].name+'" class="w_link" download><span class="icon-download"></span> '+files[f].name+'</a></td><td class="w_nowrap align-right">'+wacss.verboseSize(files[f].size)+'</td></tr>';
+					let fname=wacss.encodeHtml(files[f].name);
+					let fhref=wacss.isSafeUrl(files[f].name)?fname:'#';
+					htm=htm+'<tr><td><a style="max-width:250px;overflow:hidden;text-overflow: ellipsis;white-space:nowrap;" href="'+fhref+'" title="'+fname+'" class="w_link" download><span class="icon-download"></span> '+fname+'</a></td><td class="w_nowrap align-right">'+wacss.verboseSize(files[f].size)+'</td></tr>';
 				}
 				htm=htm+'</table>';
 				hover.innerHTML=htm;
 				htm='';
 				if(fcnt==1){
-					htm=files[0].name+' - '+wacss.verboseSize(tsize);
+					htm=wacss.encodeHtml(files[0].name)+' - '+wacss.verboseSize(tsize);
 				}
 				else{
 					htm=fcnt+' files'+' - '+wacss.verboseSize(tsize);			
@@ -1606,13 +1724,13 @@ const wacss = {
 		htm=htm+'<tr><th>Name</th><th>Size</th></tr>';
 		for(let f=0;f<fcnt;f++){
 			tsize=tsize+files[f].size;
-			htm=htm+'<tr><td>'+files[f].name+'</td><td class="w_nowrap align-right">'+wacss.verboseSize(files[f].size)+'</td></tr>';
+			htm=htm+'<tr><td>'+wacss.encodeHtml(files[f].name)+'</td><td class="w_nowrap align-right">'+wacss.verboseSize(files[f].size)+'</td></tr>';
 		}
 		htm=htm+'</table>';
 		hover.innerHTML=htm;
 		htm='';
 		if(fcnt==1){
-			htm=files[0].name+' - '+wacss.verboseSize(tsize);
+			htm=wacss.encodeHtml(files[0].name)+' - '+wacss.verboseSize(tsize);
 		}
 		else{
 			htm=fcnt+' files'+' - '+wacss.verboseSize(tsize);			
@@ -5615,6 +5733,8 @@ const wacss = {
 			hoverEls[i].addEventListener('mouseover',function(){
 				//populate wacss.hoverDiv with 
 				let txt='';
+				//id: and js: are written by the page. Plain text may hold user data so it is cleaned
+				let clean=false;
 				wacss.hoverDiv.style.display='initial';
 				if(hoverEls[i].dataset.hover.indexOf('id:')===0){
 						//get content from a different id
@@ -5632,10 +5752,12 @@ const wacss = {
 				}
 				else{
 						txt=hoverEls[i].dataset.hover;
+						clean=true;
 				}
 				wacss.hoverDiv.style.width='initial';
 				wacss.hoverDiv.style.height='initial';
-				wacss.hoverDiv.querySelector('.hover_content').innerHTML=txt;
+				if(clean){wacss.setSafeHtml(wacss.hoverDiv.querySelector('.hover_content'),txt);}
+				else{wacss.hoverDiv.querySelector('.hover_content').innerHTML=txt;}
 				wacss.hoverDiv.hoverParent=this;
 				let drect=this.getBoundingClientRect();
 				let hrect=wacss.hoverDiv.getBoundingClientRect();
@@ -6115,14 +6237,14 @@ const wacss = {
 			    		if(e.altKey && sel.length){
 			    			//Alt+U => uppercase
 			    			e.preventDefault();
-			    			document.execCommand('insertHTML', false, sel.toUpperCase());
+			    			document.execCommand('insertText', false, sel.toUpperCase());
 			    		}
 			    	break;
 			    	case 76:
 			    		if(e.altKey && sel.length){
 			    			//Alt+l => lowercase
 			    			e.preventDefault();
-			    			document.execCommand('insertHTML', false, sel.toLowerCase());
+			    			document.execCommand('insertText', false, sel.toLowerCase());
 			    		}
 			    	break;
 			    	case 72:
@@ -6154,15 +6276,15 @@ const wacss = {
 			editor.addEventListener("paste", function(e) {
 				e.preventDefault();
   				let text = e.clipboardData.getData('text/plain');
-  				document.execCommand("insertHTML", false, text);
+  				document.execCommand("insertText", false, text);
 			});
 			//update the textarea anytime it changes
 			editor.addEventListener("input", function(ie) {
-							this.saveto.innerHTML=this.innerText;
+							this.saveto.value=this.innerText;
 				this.saveto.dataset.wacss_changed=1;
 			});
 			editor.save=function() {
-				this.saveto.innerHTML=this.innerText;
+				this.saveto.value=this.innerText;
 			};
 			//set initial value the same as textarea
 			editor.textContent=els[e].textContent;
@@ -6647,11 +6769,11 @@ const wacss = {
 				let txtel=document.getElementById(this.dataset.editor);
 				if(txtel){
 					txtel.dataset.wacss_changed=1;
-					txtel.innerHTML=this.innerHTML.replace(/</g,'&lt;').replace(/>/g,'&gt;');
+					txtel.value=this.innerHTML;
 				}
 			});
 			d.setAttribute('contenteditable','true');
-			d.innerHTML = list[i].value;
+			wacss.setEditorHtml(d,list[i].value);
 			d.style.display='inherit';
 			d.style.borderTopRightRadius=0;
 			d.style.borderTopLeftRadius=0;
@@ -6922,25 +7044,25 @@ const wacss = {
 								height=height+'px';
 							}
 							let align=msave.malign.value;
-							let style="max-width:"+width+";max-height:"+height+";";
+							let style=wacss.encodeHtml("max-width:"+width+";max-height:"+height+";");
 							if(undefined != this.mborder && this.mborder.checked){style=style+'border:1px outset #000;';}
 							document.execCommand('removeFormat',false);
 							/* image */
 							let list=this.mfiles.querySelectorAll('img');	
 							for(let y=0;y<list.length;y++){
-								let htm='<div style="float:'+align+';"><img src="'+list[y].src+'" style="'+style+'" /></div>';
+								let htm='<div style="float:'+align+';"><img src="'+wacss.encodeHtml(list[y].src)+'" style="'+style+'" /></div>';
 							 	document.execCommand("insertHTML", false, htm);
 							}
 							/* audio */
 							list=this.mfiles.querySelectorAll('audio');	
 							for(let y=0;y<list.length;y++){
-								let htm='<div style="float:'+align+';"><audio src="'+list[y].src+'" style="'+style+'" controls="controls" /></div>';
+								let htm='<div style="float:'+align+';"><audio src="'+wacss.encodeHtml(list[y].src)+'" style="'+style+'" controls="controls" /></div>';
 							 	document.execCommand("insertHTML", false, htm);
 							}
 							/* video */
 							list=this.mfiles.querySelectorAll('video');	
 							for(let y=0;y<list.length;y++){
-								let htm='<div style="float:'+align+';"><video src="'+list[y].src+'" style="'+style+'" controls="controls" /></div>';
+								let htm='<div style="float:'+align+';"><video src="'+wacss.encodeHtml(list[y].src)+'" style="'+style+'" controls="controls" /></div>';
 							 	document.execCommand("insertHTML", false, htm);
 							}
 							/* url */
@@ -6954,26 +7076,26 @@ const wacss = {
 									case 'jpeg':
 									case 'gif':
 									case 'svg':
-										htm='<div style="float:'+align+';"><img src="'+this.murl.value+'" style="'+style+'" /></div>';
+										htm='<div style="float:'+align+';"><img src="'+wacss.encodeHtml(this.murl.value)+'" style="'+style+'" /></div>';
 									 	document.execCommand("insertHTML", false, htm);
 									break;
 									case 'mp3':
-										htm='<div style="float:'+align+';"><audio src="'+this.murl.value+'" style="'+style+'" controls="controls" /></div>';
+										htm='<div style="float:'+align+';"><audio src="'+wacss.encodeHtml(this.murl.value)+'" style="'+style+'" controls="controls" /></div>';
 									 	document.execCommand("insertHTML", false, htm);
 									break;
 									case 'mp4':
-										htm='<div style="float:'+align+';"><video src="'+this.murl.value+'" style="'+style+'" controls="controls" /></div>';
+										htm='<div style="float:'+align+';"><video src="'+wacss.encodeHtml(this.murl.value)+'" style="'+style+'" controls="controls" /></div>';
 									 	document.execCommand("insertHTML", false, htm);
 									break;
 									default:
 										//check for youtube
-										if(this.murl.value.indexOf('youtube.com') != -1){
+										if(/^(https?:)?\/\/([a-z0-9\-]+\.)*youtube\.com\//i.test(this.murl.value.trim())){
 											/* https://www.youtube.com/watch?v=_DmM_6pa-TI replaced with  https://www.youtube.com/embed/_DmM_6pa-TI */
 											let src=this.murl.value.replace('watch?v=','embed/');
-											htm='<div style="float:'+align+';"><iframe src="'+src+'" style="'+style+'" ></iframe></div>';
+											htm='<div style="float:'+align+';"><iframe src="'+wacss.encodeHtml(src)+'" style="'+style+'" ></iframe></div>';
 										}
 										else{
-											htm='<div style="float:'+align+';"><embed src="'+this.murl.value+'" style="'+style+'" controls="controls" ></embed></div>';	
+											htm='<div style="float:'+align+';"><embed src="'+wacss.encodeHtml(this.murl.value)+'" style="'+style+'" controls="controls" ></embed></div>';	
 										}
 										
 									 	document.execCommand("insertHTML", false, htm);
@@ -7409,7 +7531,7 @@ const wacss = {
 					case 'form':
 						let arg=this.getAttribute('data-arg');
 						document.execCommand('removeFormat',false);
-					 	document.execCommand("insertHTML", false, "<span class='wacssform_"+arg+"'>"+ document.getSelection()+'</span>');
+					 	document.execCommand("insertHTML", false, "<span class='wacssform_"+arg+"'>"+ wacss.encodeHtml(document.getSelection())+'</span>');
 					 	wacss.initWacssEditElements();
 					 	return false;
 					break;
@@ -7423,10 +7545,10 @@ const wacss = {
 						if(undefined != lurl && lurl.length){
 							let target=prompt('ENTER TARGET (optional)');
 							if(undefined != target && target.length){
-								document.execCommand("insertHTML", false, '<a href=\"'+lurl+'\" target=\"'+target+'\">'+sel+'</a>');	
+								document.execCommand("insertHTML", false, '<a href=\"'+wacss.encodeHtml(lurl)+'\" target=\"'+wacss.encodeHtml(target)+'\">'+wacss.encodeHtml(sel)+'</a>');	
 							}
 							else{
-								document.execCommand("insertHTML", false, '<a href=\"'+lurl+'\">'+sel+'</a>');
+								document.execCommand("insertHTML", false, '<a href=\"'+wacss.encodeHtml(lurl)+'\">'+wacss.encodeHtml(sel)+'</a>');
 							}
 						}
 					 	wacss.initWacssEditElements();
@@ -7434,7 +7556,8 @@ const wacss = {
 					break;
 					case 'reset':
 						if(confirm('Reset back to original?'+dobj.original)){
-							dobj.innerHTML=tobj.original;
+							wacss.setEditorHtml(dobj,tobj.original);
+							tobj.value=tobj.original;
 						}
 						wacss.initWacssEditElements();
 						return false;
@@ -7467,7 +7590,7 @@ const wacss = {
 										wacss.initWacssEditElements();
 									return false;
 								}
-								tobj.innerHTML=this.innerHTML.replace(/</g,'&lt;').replace(/>/g,'&gt;');
+								tobj.value=this.innerHTML;
 							});
 							dobj.style.display='none';
 							tobj.style.display='block';
@@ -7479,7 +7602,7 @@ const wacss = {
 										wacss.initWacssEditElements();
 									return false;
 								}
-								tobj.innerHTML=this.value;
+								wacss.setEditorHtml(tobj,this.value);
 							});
 						}
 						else{
@@ -7491,7 +7614,7 @@ const wacss = {
 										wacss.initWacssEditElements();
 									return false;
 								}
-								tobj.innerHTML=this.value;
+								wacss.setEditorHtml(tobj,this.value);
 							});
 							tobj.style.display='none';
 							dobj.style.display='block';
@@ -7517,7 +7640,7 @@ const wacss = {
 							let arg=this.getAttribute('data-arg');
 								document.execCommand(cmd,false,arg);
 						}
-						tobj.innerHTML=dobj.innerHTML;
+						tobj.value=dobj.innerHTML;
 						wacss.initWacssEditElements();
 						return false;
 					break;
@@ -8547,7 +8670,7 @@ const wacss = {
 			let m=document.getElementById('wacss_modal');
 			let mt=m.querySelector('.wacss_modal_title_text');
 			if(undefined != mt){
-				mt.innerHTML=title;
+				wacss.setSafeHtml(mt,title);
 			}
 			wacss.centerObject(m);
 			return m;
@@ -8609,7 +8732,7 @@ const wacss = {
 			if(title.length > 0){
 				let mt=m.querySelector('.wacss_modal_title_text');
 				if(undefined != mt){
-					mt.innerHTML=title;
+					wacss.setSafeHtml(mt,title);
 				}
 			}
 			wacss.centerObject(m);
@@ -8638,7 +8761,7 @@ const wacss = {
 			modal_title.appendChild(modal_close);
 			let modal_title_text=document.createElement('div');
 			modal_title_text.className='wacss_modal_title_text';
-			modal_title_text.innerHTML=title;
+			wacss.setSafeHtml(modal_title_text,title);
 			modal_title.appendChild(modal_title_text);
 			modal.appendChild(modal_title);
 

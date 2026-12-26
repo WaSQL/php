@@ -1836,7 +1836,7 @@ function formatPhone(phone){
 	newphone=newphone.replace(/\(/g, '');
 	newphone=newphone.replace(/\)/g, '');
 	newphone=newphone.replace(/\-/g, '');
-	newphone=newphone.replace(/[a-zA-z]/g, '');
+	newphone=newphone.replace(/[a-zA-Z\[\]\\^_`]/g, '');
 	newphone=newphone.replace(/\s+/g, '')
 	var one=newphone.substr(0, 3);
 	var two=newphone.substr(3, 3);
@@ -1852,7 +1852,7 @@ function formatCalendar(str){
 	newstr=newstr.replace(/\(/g, '');
 	newstr=newstr.replace(/\)/g, '');
 	newstr=newstr.replace(/\-/g, '');
-	newstr=newstr.replace(/[a-zA-z]/g, '');
+	newstr=newstr.replace(/[a-zA-Z\[\]\\^_`]/g, '');
 	newstr=newstr.replace(/\s+/g, '')
 	var one=newstr.substr(0, 2);
 	var two=newstr.substr(2, 2);

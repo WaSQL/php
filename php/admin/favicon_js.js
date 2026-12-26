@@ -168,7 +168,10 @@ function faviconLoadFile(file){
 		img.onload=function(){
 			faviconState={img:img,isSvg:isSvg,svgText:svgText,w:img.naturalWidth,h:img.naturalHeight};
 			let msgs=[];
-			msgs.push(file.name+' - '+(isSvg?'SVG (vector)':img.naturalWidth+' x '+img.naturalHeight+' px'));
+			//escape the name - it is shown as html below
+			let fname=document.createElement('span');
+			fname.textContent=file.name;
+			msgs.push(fname.innerHTML+' - '+(isSvg?'SVG (vector)':img.naturalWidth+' x '+img.naturalHeight+' px'));
 			if(!isSvg && Math.min(img.naturalWidth,img.naturalHeight)<512){msgs.push('<span class="w_warning">Smaller than 512px - the large icons will be upscaled and look soft.</span>');}
 			if(img.naturalWidth!=img.naturalHeight){msgs.push('<span class="w_warning">Not square - it will be centered with empty space on the short sides.</span>');}
 			if(!isSvg){msgs.push('No SVG master, so favicon.svg will not be generated.');}

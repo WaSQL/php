@@ -186,6 +186,23 @@ function commonOpenClose(rel,satt,val){
 	}
 	return false;
 }
+/**
+* @describe sets the contents of an element to html after removing anything that can run code
+* @param el element
+* @param htm string
+* @return void
+* @usage commonSetSafeHtml(el,title);
+*/
+function commonSetSafeHtml(el,htm){
+	if(typeof wacss!=='undefined' && typeof wacss.setSafeHtml==='function'){
+		wacss.setSafeHtml(el,htm);
+		return;
+	}
+	//wacss is not loaded: show just the text
+	let tpl=document.createElement('template');
+	tpl.innerHTML=(undefined==htm || null===htm)?'':String(htm);
+	el.textContent=tpl.content.textContent;
+}
 //commonModalPopup
 /**
 * @describe creates a responsive modal popup
@@ -209,7 +226,7 @@ function commonModalPopup(htm,title,overlay) {
 		}
 		modal_title.appendChild(modal_close);
 		let modal_title_text=document.createElement('div');
-		modal_title_text.innerHTML=title;
+		commonSetSafeHtml(modal_title_text,title);
 		modal_title.appendChild(modal_title_text);
 		modal.appendChild(modal_title);
 

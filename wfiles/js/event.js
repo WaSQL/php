@@ -523,12 +523,16 @@ function tooltipDiv(obj,rtimer){
 		//get tooltip text from an external div
     	let divid=trim(str_replace('id:','',txt));
     	txt=getText(divid) || '';
+    	//the contents of a page element are already html, but the value of a form field is not
+    	let tipsrc=getObject(divid);
+    	params.html=(undefined != tipsrc && undefined == tipsrc.value);
 	}
 	else if(txt.indexOf('js:')===0){
 		//call a function
     		let f=trim(str_replace('js:','',txt));
     		let jsfunc=new Function(f);
     		txt=jsfunc();
+    		params.html=true;
 	}
 	else if(txt.indexOf('ajax:')===0){
 		//call a function
@@ -550,6 +554,7 @@ function tooltipDiv(obj,rtimer){
 	showTooltip(obj,txt,params);
 	return false;
 }
+//showTooltip - txt is cleaned of anything that can run code unless params.html is true
 function showTooltip(obj,txt,params){
 	obj=getObject(obj);
 	if(undefined==obj){return false;}
@@ -571,7 +576,8 @@ function showTooltip(obj,txt,params){
 		document.body.appendChild(tipdiv);
 	}
 	//tipdiv.innerHTML=obj.nodeName+':'+txt;
-	tipdiv.innerHTML=txt;
+	if(params.html===true){tipdiv.innerHTML=txt;}
+	else{commonSetSafeHtml(tipdiv,txt);}
 	let pos=findPos(obj);
 	let x=y=h=w=th=0;
 	h=obj.offsetHeight || obj.innerHeight || getHeight(obj) || 24;
