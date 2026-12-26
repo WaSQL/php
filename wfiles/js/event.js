@@ -2855,6 +2855,19 @@ function initFlatpickr(){
 
 */
 function initNavigate(){
+	//underline the first match of the access key letter. Built with text nodes so the label is never read as html
+	let navigateUnderline=function(span,letter,color){
+		let str=span.innerText;
+		let pos=str.indexOf(letter);
+		if(pos == -1){
+			span.textContent=str;
+			return;
+		}
+		let u=document.createElement('span');
+		u.style.borderBottom='1px solid '+color;
+		u.textContent=letter;
+		span.replaceChildren(str.slice(0,pos),u,str.slice(pos+1));
+	};
 	let navigate_check=document.querySelector('[data-navigate]');
 	if(undefined == navigate_check){
 		console.log('initNavigate - check failed');
@@ -2871,13 +2884,7 @@ function initNavigate(){
 		if(undefined == span){continue;}
 		let letter = fels[i].dataset.navigateFocus.replace('Ctrl+','');
 		if(letter.length==1){
-			let str=span.innerText;
-			if(undefined != span.dataset.navigateColor){
-				span.innerHTML=str.replace(letter,'<span style="border-bottom:1px solid '+span.dataset.navigateColor+';">'+letter+'</span>');
-			}
-			else{
-				span.innerHTML=str.replace(letter,'<span style="border-bottom:1px solid #d70000;">'+letter+'</span>');
-			}
+			navigateUnderline(span,letter,span.dataset.navigateColor || '#d70000');
 		}
 	}
 	fels = [...document.querySelectorAll('[data-navigate-focus^="Alt+" i]')];
@@ -2889,13 +2896,7 @@ function initNavigate(){
 		if(undefined == span){continue;}
 		let letter = fels[i].dataset.navigateFocus.replace('Alt+','');
 		if(letter.length==1){
-			let str=span.innerText;
-			if(undefined != span.dataset.navigateColor){
-				span.innerHTML=str.replace(letter,'<span style="border-bottom: 1px solid '+span.dataset.navigateColor+';">'+letter+'</span>');
-			}
-			else{
-				span.innerHTML=str.replace(letter,'<span style="border-bottom:1px solid #0000e8;">'+letter+'</span>');
-			}
+			navigateUnderline(span,letter,span.dataset.navigateColor || '#0000e8');
 		}
 	}
 	let navels = [...document.querySelectorAll('[data-navigate]')];

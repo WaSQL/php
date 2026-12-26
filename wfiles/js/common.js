@@ -1464,7 +1464,9 @@ function getTextPixelWidthHeight(id){
 	var d = document.createElement("div");
 	d.style.position='absolute';
 	d.style.float='left';
-	d.innerHTML=getText(idObj);
+	//the value of a form field is text, not html
+	if(undefined != idObj.value){d.textContent=idObj.value;}
+	else{d.innerHTML=idObj.innerHTML;}
 	idObj.insertAdjacentElement('beforeEnd',d);
 	var wh=getWidthHeight(d);
 	removeId(d);
