@@ -1275,7 +1275,8 @@ function extrasAdopt($apply=false){
 * @param registered array - from extrasRegistered
 * @param shipped array - from extrasShipped
 * @param unpinned array - from extrasUnpinnedUrls
-* @return array - js, css and php, each with kind, registered, shipped, unpinned and vulnerable (how many)
+* @return array - js, css and php, each with kind, registered, shipped, unpinned, vulnerable (how many)
+*	and retire_commands (what to run on the server, when some shipped libraries are being removed)
 * @usage $panels=extrasPanels(extrasRegistered(),extrasShipped(),extrasUnpinnedUrls());
 */
 function extrasPanels($registered,$shipped,$unpinned){
@@ -1298,6 +1299,14 @@ function extrasPanels($registered,$shipped,$unpinned){
 		$panel['vulnerable']=count(array_filter(array_merge($panel['registered'],$panel['shipped']),function($row) use ($names){
 			return $row['status']=='vulnerable' && (isset($row['id']) || !in_array($row['name'],$names));
 		}));
+		$panel['retire_commands']=array();
+		if(count(array_filter(array_column($panel['shipped'],'retire'),'strlen'))){
+			$panel['retire_commands']=array(
+				(isWindows()?'cd /d ':'cd ').escapeshellarg(dirname(dirname(__DIR__))),
+				'php wasql_extras.php',
+				'php wasql_extras.php --apply'
+			);
+		}
 		$panels[]=$panel;
 	}
 	return $panels;

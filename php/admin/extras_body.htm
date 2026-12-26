@@ -35,6 +35,11 @@
 #extras_tabs[data-tab=php] #extras_register{display:none;}
 #extras_register summary{font-size:1.05rem;font-weight:700;cursor:pointer;}
 .xlib-table summary{cursor:pointer;}
+.xlib-retire{border:1px solid #e6cf7a;background:#fff9e0;border-radius:6px;padding:10px 14px;margin-bottom:12px;}
+.xlib-retire summary{cursor:pointer;font-weight:600;}
+.xlib-retire ol{margin:10px 0 10px 20px;}
+.xlib-retire li{margin-bottom:8px;}
+.xlib-command{margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
 .xlib-table ul{margin:4px 0 0 18px;font-size:.85rem;}
 </style>
 <div class="wadmin-head" style="margin:16px 0;"><span class="icon-package"></span> Manage Libraries</div>
@@ -300,6 +305,21 @@ Shared by every site on this server. The buttons switch only this site to a newe
 <view:shipped_php_hint>
 Shared by every site on this server and updated with WaSQL. Several hold our own fixes for newer PHP versions, so they can't be swapped from here. Copy the prompt and paste it into Claude Code to have one updated in WaSQL itself.
 </view:shipped_php_hint>
+<view:retire_command>
+<div class="xlib-command"><code class="xlib-code"><?=encodeHtml($command['text']);?></code> <button type="button" class="wacss_button is-small" data-command="<?=encodeHtml($command['text']);?>" onclick="wacss.copy2Clipboard(this.dataset.command,'Copied');return false;">Copy</button></div>
+</view:retire_command>
+<view:retire_steps>
+<details class="xlib-retire">
+	<summary>Some of these are being removed from WaSQL. Copy them into the sites that use them first</summary>
+	<ol>
+		<li>On each server, open a command line and go to the WaSQL folder:<?=renderView('retire_command',array('text'=>$panel['retire_commands'][0]),'command');?></li>
+		<li>See what would be copied. This changes nothing:<?=renderView('retire_command',array('text'=>$panel['retire_commands'][1]),'command');?></li>
+		<li>Check the list, then run it again to copy them:<?=renderView('retire_command',array('text'=>$panel['retire_commands'][2]),'command');?></li>
+		<li>Fix any lines marked EDIT BY HAND. Those pages link straight to a library file.</li>
+	</ol>
+	<div class="xlib-hint">It covers every site in this server's config.xml. Each site keeps the exact file it uses now, so pages don't change. Running it again is safe. Do this on every server before pulling the WaSQL update that removes them, or sites that use them will break.</div>
+</details>
+</view:retire_steps>
 <view:panel>
 <div class="xlib-panel" role="tabpanel" data-kind="<?=$panel['kind'];?>" data-vulnerable="<?=$panel['vulnerable'];?>">
 	<?=renderViewIf($panel['kind']!='php','panel_registered',$panel,'panel');?>
@@ -307,6 +327,7 @@ Shared by every site on this server and updated with WaSQL. Several hold our own
 	<div class="xlib-card">
 		<h3>Shipped with WaSQL</h3>
 		<div class="xlib-hint" style="margin-bottom:8px;"><?=renderViewIfElse($panel['kind']=='php','shipped_php_hint','shipped_site_hint',$panel,'panel');?></div>
+		<?=renderViewIf(count($panel['retire_commands']),'retire_steps',$panel,'panel');?>
 		<form method="post" action="/php/admin.php" data-setprocessing="extras_list" onsubmit="return wacss.ajaxPost(this,'extras_list');" style="margin-bottom:8px;">
 			<input type="hidden" name="_menu" value="extras" />
 			<input type="hidden" name="func" value="check" />

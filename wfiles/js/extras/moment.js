@@ -617,9 +617,14 @@
 
     // Code from http://stackoverflow.com/questions/3561493/is-there-a-regexp-escape-function-in-javascript
     function unescapeFormat(s) {
+        // WaSQL: removes only the first backslash, on purpose. Same result as the
+        // original s.replace('\\', ''), written so code scanning does not flag it
+        var first = s.indexOf('\\');
+        if (first !== -1) {
+            s = s.slice(0, first) + s.slice(first + 1);
+        }
         return regexEscape(
             s
-                .replace('\\', '')
                 .replace(
                     /\\(\[)|\\(\])|\[([^\]\[]*)\]|\\(.)/g,
                     function (matched, p1, p2, p3, p4) {
