@@ -281,6 +281,30 @@ function createWasqlTable($table=''){
 			$ok=addDBIndex(array('-table'=>$table,'-fields'=>'delete_me'));
 			return 1;
 		break;
+		case '_extras':
+			//css and js libraries this site registered (backend: ?_menu=extras). minify_js.php/minify_css.php
+			//use the active row for a name before looking in wfiles/{js|css}/extras
+			$fields['name']=databaseDataType('varchar(100)')." NOT NULL";
+			$fields['etype']=databaseDataType('varchar(10)')." NOT NULL";
+			$fields['package']=databaseDataType('varchar(150)')." NULL";
+			$fields['version']=databaseDataType('varchar(50)')." NULL";
+			$fields['files']="text NULL";
+			$fields['source_url']=databaseDataType('varchar(500)')." NULL";
+			$fields['content']=databaseDataType('mediumtext')." NULL";
+			$fields['content_size']=databaseDataType('integer')." NOT NULL Default 0";
+			$fields['sha256']=databaseDataType('varchar(64)')." NULL";
+			$fields['active']=databaseDataType('tinyint')." NOT NULL Default 0";
+			$fields['latest_version']=databaseDataType('varchar(50)')." NULL";
+			$fields['vulns']="text NULL";
+			$fields['check_error']=databaseDataType('varchar(255)')." NULL";
+			$fields['checked_date']=databaseDataType('datetime')." NULL";
+			$ok = createDBTable($table,$fields,'InnoDB');
+			if($ok != 1){break;}
+			//indexes
+			$ok=addDBIndex(array('-table'=>$table,'-fields'=>"name,etype"));
+			addMetaData($table);
+			return 1;
+		break;
 		case '_fielddata':
 			$fields['behavior']=databaseDataType('varchar(255)')." NULL";
 			$fields['defaultval']=databaseDataType('varchar(255)')." NULL";
@@ -2651,7 +2675,7 @@ function getWasqlTables(){
 		'_fielddata','_tabledata',
 		'_access','_access_summary','_history','_changelog','_cron','_cron_log','_pages','_queries',
 		'_templates','_settings','_synchronize','_users','_forms','_files','_minify',
-		'_reports','_triggers','_sessions','_html_entities','_posteditlog','_config','_prompts',
+		'_reports','_triggers','_sessions','_html_entities','_posteditlog','_config','_prompts','_extras',
 		'states','countries'
 		);
 	//include wpass table?

@@ -493,6 +493,10 @@
 						<li class="topmenu-header" role="presentation"><span class="icon-settings" aria-hidden="true"></span> System Maintenance</li>
 						<li><a href="/php/admin.php?_menu=test"><span class="icon-mark" aria-hidden="true"></span> WaSQL Tests</a></li>
 						<li><a href="/php/admin.php?_menu=rebuild" onclick="return confirm('Rebuild WaSQL System Tables?');"><span class="icon-table" aria-hidden="true"></span> Rebuild Tables</a></li>
+						<view:extras_badge>
+						<span class="topmenu-badge" title="Libraries with known vulnerabilities"><?=(int)$params['count'];?></span>
+						</view:extras_badge>
+						<li><a href="/php/admin.php?_menu=extras"><span class="icon-package" aria-hidden="true"></span> Manage Libraries <?=renderViewIf(topmenuExtrasCount()>0,'extras_badge',array('count'=>topmenuExtrasCount()));?></a></li>
 						<li><a href="/php/admin.php?_menu=tempfiles"><span class="icon-file-code" aria-hidden="true"></span> Manage Temp Files</a></li>
 						<li><a href="/php/admin.php?_menu=firewall"><span class="icon-lock" aria-hidden="true"></span> Blocked IPs Firewall</a></li>
 					</ul>

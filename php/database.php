@@ -9240,6 +9240,7 @@ function editDBRecord($params=array(),$id=0,$opts=array()){
     	switch(strtolower($params['-table'])){
     		case '_pages':
     		case '_templates':
+    		case '_extras':
     			//clean w_min files for this database
     			if(function_exists('minifyCleanMin')){
     				$ok=minifyCleanMin();

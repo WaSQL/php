@@ -118,18 +118,27 @@ elseif(
 }
 // Check for Okta SSO user/session
 elseif(isset($CONFIG['auth_method']) && strpos(strtolower($CONFIG['auth_method']), 'okta') !== false){
+	//userOktaAuth redirects to Okta when nobody is signed in. A null here means signing in failed, or the person just logged out
+	$okta_new=empty($_SESSION['okta']['user_id']);
 	$rec=userOktaAuth();
 	if(isset($rec['_id']) && (!isset($rec['active']) || $rec['active']==1)){
 		$USER=$rec;
 		$ok=userSetCookie($rec);
-		$ok=commonLogMessage('user',"Okta Auth passed for user {$rec['username']}");
-		if($rec['utype']==0){
-			$ok=commonLogMessage('user'," -- {$rec['username']} is an admin");
+		if($okta_new){
+			$ok=commonLogMessage('user',"Okta Auth passed for user {$rec['username']}");
+			if($rec['utype']==0){
+				$ok=commonLogMessage('user'," -- {$rec['username']} is an admin");
+			}
 		}
 	}
-	else{
+	elseif(isset($rec['_id'])){
 		$_REQUEST['login_failed']=1;
-		$ok=commonLogMessage('user',"OKTA Auth failed: {$_SESSION['okta']['error']}");
+		$_REQUEST['_login_error']='This account is not active.';
+		$ok=commonLogMessage('user',"OKTA Auth failed: {$rec['username']} is not active");
+	}
+	elseif(isset($_REQUEST['_login_error'])){
+		$_REQUEST['login_failed']=1;
+		$ok=commonLogMessage('user',"OKTA Auth failed: ".userLogReason($_REQUEST['_login_error']));
 	}
 }
 //check for login request via multiple ways - _auth, _tauth, ldap, user/pass
@@ -395,131 +404,142 @@ function userOktaAuth(){
 	loadExtras('okta');
 	$params=array(
 		'auth_method'         => $CONFIG['okta_auth_method'] ?? null,
-		'service_provider_id' => $CONFIG['okta_simplesamlphp_service_provider_id'] ?? null,
 		'client_id'           => $CONFIG['okta_client_id'] ?? null,
 		'client_secret'       => $CONFIG['okta_client_secret'] ?? null,
 		'metadata_url'        => $CONFIG['okta_metadata_url'] ?? null,
 		'redirect_uri'        => $CONFIG['okta_redirect_uri'] ?? null,
-		'restrict_auto_login_duration' => 15, // Seconds
-		// 'debug_output'               => true,
-		// 'debug_log'                => true,
+		'restrict_auto_login_duration' => 15 // Seconds
 	);
-	// Capture the requested URL and save it as a session variable so it can be used after authetication for WaSQL to perform a redirect, since Okta requires all URLs to be predefined in the application
-	if(!isset($_SESSION['okta']['redirect_uri'])){
-		$requested_url=isSSL()?'https':'http';
-		$requested_url.='://'.$_SERVER['HTTP_HOST'].$_SERVER['REQUEST_URI'];
-		$_SESSION['okta']['redirect_uri']=$requested_url;
-	}
-	// Instantiate the Okta Singleton
 	try{
 		$okta=Okta::getInstance($params, true);
 	}
-	catch(Exception $e) {
+	catch(Throwable $e) {
 		debugValue($e->getMessage());
-		$_REQUEST['_login_error']=$e->getMessage();
+		$_REQUEST['_login_error']=encodeHtml($e->getMessage());
 		return null;
 	}
-	if(isset($_SESSION['okta']['username']) && isset($_SESSION['okta']['profile'])){
-		$profile=$_SESSION['okta']['profile'];
-		if(!isset($profile['username'])){
-			$profile['username']=$_SESSION['okta']['username'];
-		}
-		// Lowercase the fields in profile
-		$profile=array_change_key_case($profile);
-		// If also using LDAP, get and merge LDAP profile array with Okta profile array
-		if(isset($CONFIG['auth_method']) && strpos(strtolower($CONFIG['auth_method']),'ldap')!==false){
-  		if(isset($CONFIG['authldap']) && isset($CONFIG['authldap_username']) && isset($CONFIG['authldap_password'])){
-  			loadExtras('ldap');
-  			$authopts=array(
-				'-host'		=> $CONFIG['authldap'],
-				'-username'	=> $CONFIG['authldap_username'],
-				'-password'	=> $CONFIG['authldap_password'],
-				);
-				if(isset($CONFIG['authldap_domain'])){
-		    	$authopts['-domain']=$CONFIG['authldap_domain'];
-				}
-				if(isset($CONFIG['authldap_secure'])){
-		    	$authopts['-secure']=$CONFIG['authldap_secure'];
-				}
-				if(isset($CONFIG['authldap_checkmemberof'])){
-		    	$authopts['-checkmemberof']=$CONFIG['authldap_checkmemberof'];
-				}
-				$ok=ldapAuth($authopts);
-				if(isset($CONFIG['authldap_basedn'])){
-					$ldapInfo['basedn']=$CONFIG['authldap_basedn'];
-				}
-				$mail=$_SESSION['okta']['username'];
-				$search="(|(mail={$mail})(samaccountname={$mail}))";
-				$ldaprecs=ldapSearch($search, 'samaccountname,mail','*');
-				if(isset($ldaprecs[0])){
-					foreach($ldaprecs[0] as $k=>$v){
-						$profile[$k]=$v;
-					}
-				}
-  		}
-		}
-		$finfo=getDBFieldInfo('_users');
- 		$addopts=array();
- 		// Convert some fields to JSON if the field type is json
- 		$upserts=array('utype');
- 		foreach($finfo as $field=>$info){
- 			if(!isset($profile[$field])){continue;}
- 			// Do not upsert the primary key
- 			if($field != 'username' && !stringBeginsWith($field,'_')){$upserts[]=$field;}
- 			if($info['_dbtype']=='json'){
-    		switch(strtolower($field)){
-        	case 'memberof_cn':
-        	case 'memberof_ou':
-        	case 'distinguishedname_ou':
-        	case 'objectcategory':
-        	case 'objectclass':
-        		$addopts[$field]=json_encode(preg_split('/\,/',$profile[$field]));
-        		break;
-        	default:
-    				$addopts[$field]=$profile[$field];
-    				break;
-    		}
-  		}
-  		else{
-  			switch($field){
-  				case 'password':
-  					$addopts[$field]=userEncryptPW($profile['password']);
-  					break;
-  				default:
-  					$addopts[$field]=$profile[$field];
-  					break;
-  			}
-  		}
-  	}
-  	$addopts['utype']=1;
-  	if(isset($CONFIG['authldap_admin'])){
-			$admins=preg_split('/[\,\;\:]+/',$CONFIG['authldap_admin']);
-			if(in_array($profile['username'],$admins)){
-				$addopts['utype']=0;
-			}
-		}
-		// Add or update this user record
-		$addopts['-upsert']=implode(',',$upserts);
-		$addopts['-table']='_users';
-		$ok=addDBRecord($addopts);
-		if($ok!=0 && !is_numeric($ok)){
-			debugValue($ok);
-			$ok=commonLogMessage('user',"userOktaAuth addDBRecord Failed for {$profile['username']}: ".userLogReason($ok));
-			$_REQUEST['_login_error']="userOktaAuth addDBRecord Failed.";
+	$okta_username=$okta->getAuthenticatedUsername();
+	if(!strlen($okta_username)){return null;}
+	//already matched to a user record during this session
+	if(isset($_SESSION['okta']['user_id'])){
+		$rec=getDBRecord(array('-table'=>'_users','-relate'=>1,'-where'=>'_id='.(int)$_SESSION['okta']['user_id']));
+		if(isset($rec['_id'])){return $rec;}
+		unset($_SESSION['okta']['user_id']);
+	}
+	//Okta names some fields differently than _users does
+	$profile=array_change_key_case((array)$_SESSION['okta']['profile']);
+	$verified=!isset($profile['email_verified']) || in_array($profile['email_verified'],array(true,1,'1','true'),true);
+	foreach(array('given_name'=>'firstname','family_name'=>'lastname','phone_number'=>'phone') as $from=>$to){
+		if(isset($profile[$from]) && !isset($profile[$to])){$profile[$to]=$profile[$from];}
+	}
+	$profile['username']=$okta_username;
+	// If also using LDAP, get and merge LDAP profile array with Okta profile array. The LDAP values win, username included
+	if(strpos(strtolower($CONFIG['auth_method']),'ldap')!==false){
+		$ldaprec=userOktaLDAPRecord($okta_username);
+		//disabled in LDAP
+		if(isset($ldaprec['active']) && !$ldaprec['active']){
+			$_REQUEST['_login_error']='This account is not active.';
 			return null;
 		}
-		$rec=getDBRecord(array('-table'=>'_users','-relate'=>1,'-where'=>"username='{$profile['username']}' or email='{$profile['email']}'"));
-		if(isset($rec['_id'])){
-			$ok=commonLogMessage('user',"userOktaAuth Passed for {$rec['username']}");
-			return $rec;
-		}
-		else{
-			$ok=commonLogMessage('user',"userOktaAuth Failed for {$user}");
-			$_REQUEST['_login_error']="userOktaAuth Failed";
-			return null;
-		}
+		foreach($ldaprec as $k=>$v){$profile[$k]=$v;}
+		if(isset($ldaprec['email'])){$verified=true;}
+	}
+	$rec=userOktaSaveUser($profile,$verified);
+	if(isset($rec['_id'])){
+		$_SESSION['okta']['user_id']=$rec['_id'];
+		return $rec;
 	}
 	return null;
+}
+//---------- begin function userOktaLDAPRecord ----
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @describe looks a person who signed in with Okta up in LDAP, using the service account in the config
+* @param username string - their Okta username, matched against mail and samaccountname
+* @return array - the LDAP record, or an empty array
+*/
+function userOktaLDAPRecord($username){
+	global $CONFIG;
+	global $ldapInfo;
+	if(!isset($CONFIG['authldap']) || !isset($CONFIG['authldap_username']) || !isset($CONFIG['authldap_password'])){return array();}
+	loadExtras('ldap');
+	$authopts=array(
+		'-host'		=> $CONFIG['authldap'],
+		'-username'	=> $CONFIG['authldap_username'],
+		'-password'	=> $CONFIG['authldap_password'],
+	);
+	foreach(array('domain','secure','checkmemberof') as $k){
+		if(isset($CONFIG["authldap_{$k}"])){$authopts["-{$k}"]=$CONFIG["authldap_{$k}"];}
+	}
+	$auth=ldapAuth($authopts);
+	if(!is_array($auth)){
+		$ok=commonLogMessage('user',"userOktaAuth LDAP lookup failed for {$username}: ".userLogReason($auth));
+		return array();
+	}
+	if(isset($CONFIG['authldap_basedn']) && strlen($CONFIG['authldap_basedn'])){
+		$ldapInfo['basedn']=$CONFIG['authldap_basedn'];
+	}
+	$name=ldap_escape($username,'',LDAP_ESCAPE_FILTER);
+	$recs=ldapSearch("(|(mail={$name})(samaccountname={$name}))",'samaccountname,mail','*');
+	return isset($recs[0]) && is_array($recs[0])?$recs[0]:array();
+}
+//---------- begin function userOktaSaveUser ----
+/**
+* @exclude  - this function is for internal use only and thus excluded from the manual
+* @describe finds the _users record for an Okta profile and updates it, or adds one.
+*	Matches on username first, then on email when exactly one user has it. Never changes the password, active flag
+*	or username of an existing user, and only ever raises utype to admin (authldap_admin), so admins set in WaSQL stay admins.
+* @param profile array - field=>value, username required
+* @param email_verified boolean - false means the email can't be used to find an existing user
+* @return array - the user record, or null with $_REQUEST['_login_error'] set
+*/
+function userOktaSaveUser($profile,$email_verified=true){
+	global $CONFIG;
+	$username=trim((string)$profile['username']);
+	$email=isset($profile['email']) && is_string($profile['email'])?trim($profile['email']):'';
+	$rec=getDBRecord(array('-table'=>'_users','-where'=>"username='".databaseEscapeString($username)."'"));
+	if(!isset($rec['_id']) && strlen($email) && $email_verified){
+		$recs=getDBRecords(array('-table'=>'_users','-where'=>"email='".databaseEscapeString($email)."'",'-limit'=>2));
+		if(is_array($recs) && count($recs)==1){$rec=reset($recs);}
+	}
+	$finfo=getDBFieldInfo('_users');
+	$opts=array();
+	foreach($finfo as $field=>$info){
+		if(!isset($profile[$field]) || stringBeginsWith($field,'_') || in_array($field,array('username','password','active','utype'))){continue;}
+		$val=$profile[$field];
+		if($info['_dbtype']=='json'){
+			if(is_array($val)){$val=json_encode($val);}
+			elseif(in_array(strtolower($field),array('memberof_cn','memberof_ou','distinguishedname_ou','objectcategory','objectclass'))){
+				$val=json_encode(preg_split('/\,/',(string)$val));
+			}
+		}
+		elseif(is_array($val)){continue;}
+		elseif(is_bool($val)){$val=$val?1:0;}
+		$opts[$field]=$val;
+	}
+	$admins=isset($CONFIG['authldap_admin'])?array_map('trim',preg_split('/[\,\;\:]+/',$CONFIG['authldap_admin'])):array();
+	$is_admin=in_array($username,$admins,true);
+	$opts['-table']='_users';
+	if(isset($rec['_id'])){
+		$id=$rec['_id'];
+		if($is_admin){$opts['utype']=0;}
+		$opts['-where']="_id={$id}";
+		//a blocked account is left alone, and php/user.php turns it away
+		$ok=(isset($rec['active']) && $rec['active']!=1) || count($opts)==2?1:editDBRecord($opts);
+	}
+	else{
+		$opts['username']=$username;
+		$opts['utype']=$is_admin?0:1;
+		//nobody knows this password. It only keeps the account from having a blank one
+		$opts['password']=userEncryptPW(bin2hex(random_bytes(16)));
+		$id=$ok=addDBRecord($opts);
+	}
+	if(!isNum($ok)){
+		$ok=commonLogMessage('user',"userOktaAuth could not save user {$username}: ".userLogReason($ok));
+		$_REQUEST['_login_error']='Your user record could not be saved.';
+		return null;
+	}
+	return getDBRecord(array('-table'=>'_users','-relate'=>1,'-where'=>"_id={$id}"));
 }
 
 //---------- begin function userDecodeLDAPAuth ----
@@ -1260,12 +1280,6 @@ function userLogout(){
 	$USER=array();
 	unset($_SESSION['authcode']);
 	unset($_SESSION['authkey']);
-	if(isset($_COOKIE['SimpleSAMLAuthToken'])){
-		commonSetCookie('SimpleSAMLAuthToken', null, -1, '/');
-	}
-	if(isset($_COOKIE['SimpleSAMLSessionID'])){
-		commonSetCookie('SimpleSAMLSessionID', null, -1, '/');
-	}
 	if(isset($_COOKIE['GUID'])){
 		commonSetCookie('GUID', null, -1, '/');
 	}

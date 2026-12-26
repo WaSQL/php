@@ -78,9 +78,6 @@
 				case 'save':
 					$ok=configSave();
 					$_SESSION=array();
-					if(isset($_REQUEST['okta_auth_method']) && strtolower($_REQUEST['okta_auth_method']) == 'saml'){
-						$ok=configOktaSAMLWriteConfig();
-					}
 					setView('config_users_save',1);
 					return;
 					break;

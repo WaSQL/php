@@ -754,6 +754,56 @@ function minifyFilename($ext=''){
 	if(strlen($ext)){$rtn .= '.'.$ext;}
 	return $rtn;
 }
+//---------- begin function wasqlGetExtra
+/**
+* @describe returns the css or js library this site registered under a name (the active _extras row, without its
+*	content), or null when there is none and the copy shipped in wfiles should be used. The backend always gets
+*	null, so a library registered for the site can not break the admin pages.
+* @param name string - name used in minifyJsFile/minifyCssFile/loadExtrasJs/loadExtrasCss, or the source url
+* @param type string - js or css
+* @return array|null
+* @exclude  - this function is for internal use only- excluded from docs
+* @usage $rec=wasqlGetExtra('quill','js');
+*/
+function wasqlGetExtra($name,$type){
+	static $extras=null;
+	if(defined('WASQL_BACKEND')){return null;}
+	if($extras===null){
+		$extras=array();
+		if(isDBTable('_extras')){
+			$recs=getDBRecords(array(
+				'-table'=>'_extras',
+				'active'=>1,
+				'-fields'=>'_id,name,etype,package,version,source_url',
+				'-order'=>'_id',
+				'-nocache'=>1
+			));
+			if(is_array($recs)){
+				foreach($recs as $rec){
+					$extras[$rec['etype'].':'.strtolower($rec['name'])]=$rec;
+					if(strlen((string)$rec['source_url'])){$extras[$rec['etype'].':'.strtolower($rec['source_url'])]=$rec;}
+				}
+			}
+		}
+	}
+	$key=strtolower($type).':'.strtolower(trim((string)$name));
+	if(isset($extras[$key])){return $extras[$key];}
+	//loadExtrasCss('bootstrap') is changed to this path before it gets here
+	if($key=='css:bootstrap/css/bootstrap' && isset($extras['css:bootstrap'])){return $extras['css:bootstrap'];}
+	return null;
+}
+//---------- begin function wasqlGetExtraContent
+/**
+* @describe returns the stored code of one _extras row
+* @param id integer - _id of the _extras row
+* @return string
+* @exclude  - this function is for internal use only- excluded from docs
+* @usage $js=wasqlGetExtraContent($rec['_id']);
+*/
+function wasqlGetExtraContent($id){
+	$rec=getDBRecord(array('-table'=>'_extras','_id'=>(int)$id,'-fields'=>'_id,content','-nocache'=>1));
+	return isset($rec['content'])?(string)$rec['content']:'';
+}
 //---------- begin function minifyCssFile
 /**
 * @describe creates a name of a page independent css file to be used. This will solve caching issues
@@ -833,6 +883,7 @@ function minifyCssFile($v=''){
 		'pid'=>$PAGE['_id'],
 		'min'=>(int)($CONFIG['minify_css'] ?? 0)
 	);
+	if(defined('WASQL_BACKEND')){$css['backend']=1;}
 	if(isset($_SESSION['w_MINIFY']['cssfiles'][0])){
 		$css['cssfiles']=$_SESSION['w_MINIFY']['cssfiles'];
 	}
@@ -923,7 +974,11 @@ function minifyJsFile($v=''){
 			//load any dependants
 			switch($file){
 				case 'bootstrap':
-					$_SESSION['w_MINIFY']['extras_js'][]='jquery1';
+					//bootstrap 5 and up does not use jquery
+					$bootstrap=wasqlGetExtra('bootstrap','js');
+					if(!isset($bootstrap['version']) || version_compare($bootstrap['version'],'5','<')){
+						$_SESSION['w_MINIFY']['extras_js'][]='jquery1';
+					}
 				break;
 			}
 			$_SESSION['w_MINIFY']['extras_js'][]=$file;
@@ -942,6 +997,7 @@ function minifyJsFile($v=''){
 		'pid'=>$PAGE['_id'],
 		'min'=>(int)($CONFIG['minify_js'] ?? 0)
 	);
+	if(defined('WASQL_BACKEND')){$js['backend']=1;}
 	if(isset($_SESSION['w_MINIFY']['jsfiles'][0])){
 		$js['jsfiles']=$_SESSION['w_MINIFY']['jsfiles'];
 	}

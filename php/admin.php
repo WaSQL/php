@@ -8,6 +8,8 @@ error_reporting(E_ERROR | E_WARNING | E_PARSE);
 $progpath=dirname(__FILE__);
 //set the default time zone
 date_default_timezone_set('America/Denver');
+//the backend uses the libraries shipped with WaSQL, not the ones the site registered in _extras
+define('WASQL_BACKEND',1);
 global $wasql_debugValueContent;
 $wasql_debugValueContent='';
 //includes
@@ -742,6 +744,7 @@ if(isAjax()){
 		case 'website_grader':
 		case 'security':
 		case 'favicon':
+		case 'extras':
 		case 'settings':
 		case 'synchronize':
 		case 'datasync':
@@ -1499,6 +1502,7 @@ if(isset($_REQUEST['_menu'])){
 		case 'website_grader':
 		case 'security':
 		case 'favicon':
+		case 'extras':
 		case 'dbsync':
 		case 'ref':
 		case 'zipcodes':

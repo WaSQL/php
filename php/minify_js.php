@@ -95,6 +95,8 @@ if(isset($minify['extras'][0])){
 		}
 	}
 }
+//the backend uses the shipped libraries, not the ones registered in _extras
+if(!empty($minify['backend'])){define('WASQL_BACKEND',1);}
 $minify['extras']=$extras;
 if(!isset($minify['extras'][0])){$minify['extras']=array();}
 if(!isset($minify['jsfiles'][0])){$minify['jsfiles']=array();}
@@ -137,10 +139,12 @@ minifyFiles($jspath,array('common','event','form'));
 minifyFiles(realpath("{$jspath}/extras"),array('flatpickr'));
 //Get any extras
 foreach($minify['extras'] as $extra){
-	if(preg_match('/^http/i',$extra)){
+	if(preg_match('/^http/i',$extra) && !wasqlGetExtra($extra,'js')){
 		$minify['jsfiles'][]=$extra;
 		continue;
 	}
+	//the shipped codemirror mode files only work with the shipped codemirror
+	if(preg_match('/^codemirror\//i',$extra) && wasqlGetExtra('codemirror','js') && !wasqlGetExtra($extra,'js')){continue;}
 	minifyFiles(realpath("{$jspath}/extras"),$extra);
 }
 //get any jsfiles
@@ -155,6 +159,14 @@ $loaded=array();
 $pre_jslines=array();
 $maps_loaded=0;
 foreach($files as $file){
+	//library registered in _extras: add it whole, minifyLines drops lines that start with //
+	if(preg_match('/^extra:([0-9]+)$/',$file,$m)){
+		$rec=wasqlGetExtraContent($m[1]);
+		$jslines[]=PHP_EOL."/* BEGIN _extras {$m[1]} */".PHP_EOL;
+		$loaded[]="_extras {$m[1]}";
+		$jslines[]=$rec;
+		continue;
+	}
 	if(preg_match('/maps.googleapis.com\/maps\/api/i',$file)){
 		if($maps_loaded==1){continue;}
 		$maps_loaded=1;
@@ -315,6 +327,14 @@ function minifyFiles($path,$names){
 	global $CONFIG;
 	if(!is_array($names)){$names=array($names);}
 	foreach($names as $name){
+		//registered in _extras?
+		if(preg_match('/^http/i',$name) || basename(str_replace('\\','/',$path))=='extras'){
+			$extra=wasqlGetExtra($name,'js');
+			if(isset($extra['_id'])){
+				if(!in_array("extra:{$extra['_id']}",$files)){$files[]="extra:{$extra['_id']}";}
+				continue;
+			}
+		}
 		//automatically create minified versions if they do not exist - localhost only
 		if(preg_match('/^http/i',$name)){
 	     	//remote file - expire every week

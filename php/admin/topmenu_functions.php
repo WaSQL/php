@@ -30,6 +30,18 @@ function topmenuGetPreBuiltTables(){
 }
 
 /**
+ * Counts the libraries registered on this site (_extras) that have known vulnerabilities
+ * @return int
+ */
+function topmenuExtrasCount(){
+	static $count=null;
+	if($count===null){
+		$count=isDBTable('_extras')?(int)getDBCount(array('-table'=>'_extras','-where'=>"active=1 and vulns like '[{%'")):0;
+	}
+	return $count;
+}
+
+/**
  * Retrieves all database tables grouped by tablegroup metadata
  * @return array ['tables'=>array, 'counts'=>array, 'total'=>int]
  */

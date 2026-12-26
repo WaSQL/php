@@ -208,7 +208,8 @@ jQuery.extend = jQuery.fn.extend = function() {
 				copy = options[ name ];
 
 				// Prevent never-ending loop
-				if ( target === copy ) {
+				// WaSQL: CVE-2019-11358 fix from jQuery 3.4.0
+				if ( name === "__proto__" || target === copy ) {
 					continue;
 				}
 
@@ -8581,6 +8582,13 @@ jQuery.ajaxSetup({
 			jQuery.globalEval( text );
 			return text;
 		}
+	}
+});
+
+// WaSQL: CVE-2015-9251 fix from jQuery 3.0.0. Do not run a script another site returns unless one was asked for
+jQuery.ajaxPrefilter(function( s ) {
+	if ( s.crossDomain ) {
+		s.contents.script = false;
 	}
 });
 

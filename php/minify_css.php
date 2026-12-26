@@ -89,6 +89,8 @@ if(isset($minify['extras'][0])){
 		}
 	}
 }
+//the backend uses the shipped libraries, not the ones registered in _extras
+if(!empty($minify['backend'])){define('WASQL_BACKEND',1);}
 $minify['extras']=$extras;
 //echo printValue($minify);exit;
 if(!isset($minify['extras'][0])){$minify['extras']=array();}
@@ -145,6 +147,14 @@ $csslines=array();
 $loaded=array();
 $pre_csslines=array();
 foreach($files as $file){
+	//library registered in _extras: add it whole, minifyLines drops lines that start with //
+	if(preg_match('/^extra:([0-9]+)$/',$file,$m)){
+		$rec=wasqlGetExtraContent($m[1]);
+		$csslines[]=PHP_EOL."/* BEGIN _extras {$m[1]} */".PHP_EOL;
+		$loaded[]="_extras {$m[1]}";
+		$csslines[]=$rec;
+		continue;
+	}
 	if(preg_match('/^http/i',$file)){
      	//remote file
      	//$evalstr="return minifyGetExternal('{$file}');";
@@ -303,6 +313,14 @@ function minifyFiles($path,$names){
 	if(!is_array($names)){$names=array($names);}
 	//echo $path.implode(',',$names).PHP_EOL;return;
 	foreach($names as $name){
+		//registered in _extras?
+		if(preg_match('/^http/i',$name) || basename(str_replace('\\','/',$path))=='extras'){
+			$extra=wasqlGetExtra($name,'css');
+			if(isset($extra['_id'])){
+				if(!in_array("extra:{$extra['_id']}",$files)){$files[]="extra:{$extra['_id']}";}
+				continue;
+			}
+		}
 		//automatically create minified versions if they do not exist - localhost only
 		if(preg_match('/^http/i',$name)){
 	     	//remote file - expire every week

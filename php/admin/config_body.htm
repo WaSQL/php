@@ -99,6 +99,7 @@
 	<input type="hidden" name="auth_method" value="okta">
 	<input type="hidden" name="process" value="save">
 	<?=renderView('config_users_okta_settings');?>
+	<div class="wacss_top10"><label>Admin usernames (comma separated)</label><?=configBuildFormField('authldap_admin',array('required'=>''));?></div>
 	<div style="display:flex;gap:15px;" class="wacss_top10">
 		<button type="submit" class="wacss_button  is-mobile-responsive <?=configValue('admin_color');?>">Save</button>
 		<div id="config_users_save"></div>
@@ -125,57 +126,14 @@
 
 <view:config_users_okta_settings>
 	<div class="w_lgrayback w_bold wacss_top10" style="padding:5px 9px;">OKTA Settings</div>
-	<div style="display:flex;justify-content: flex-start;align-items: flex-start;margin:5px 0 10px 0;">
-		<div style="flex:1;"><label>Okta Authentication Method</label><?=configBuildFormField('okta_auth_method');?></div>
+	<input type="hidden" name="okta_auth_method" value="oidc">
+	<div class="w_smaller w_gray wacss_top10">In Okta, create an app integration: OIDC - OpenID Connect, Web Application. Assign people to it, then copy its values here.</div>
+	<div class="wacss_top10"><label>Okta address (issuer or metadata URL)</label><?=configBuildFormField('okta_metadata_url',array('placeholder'=>'https://yourcompany.okta.com'));?></div>
+	<div style="display:flex;flex-wrap:wrap;justify-content: flex-start;align-items: flex-start;gap:15px;" class="wacss_top10">
+		<div style="min-width:175px;"><label>Client ID</label><?=configBuildFormField('okta_client_id');?></div>
+		<div style="min-width:175px;"><label>Client Secret</label><?=configBuildFormField('okta_client_secret');?></div>
 	</div>
-	<!-- OAuth-only settings -->
-	<div data-displayif="okta_auth_method:oauth2">
-		<div style="display:flex;flex-wrap:wrap;justify-content: flex-start;align-items: flex-start;gap:15px;">
-			<div style="min-width:175px;"><label>Client ID</label><?=configBuildFormField('okta_client_id');?></div>
-			<div style="min-width:175px;"><label>Client Secret</label><?=configBuildFormField('okta_client_secret');?></div>
-		</div>
-		<!-- Okta OAuth 2.0 application configuration instructions -->
-		<div style="display:none;">
-			<p>Use the following values to setup the Okta application:</p>
-			<div style="margin:5px 0 10px 30px;">
-				<p>&nbsp;</p>
-			</div>
-		</div>
-	</div>
-	<!-- SAML-only settings -->
-	<div data-displayif="okta_auth_method:saml">
-		<div><label>Service Provider ID</label><?=configBuildFormField('okta_simplesamlphp_service_provider_id');?></div>
-		<!-- SimpleSAMLphp configuration settings -->
-		<div style="display:flex; flex-wrap:wrap; gap:15px; justify-content:flex-start; align-items:flex-start;">
-			<input type="hidden" name="okta_simplesamlphp_config_secretsalt" value="<?=isset($CONFIG['okta_simplesamlphp_config_secretsalt']) && strlen($CONFIG['okta_simplesamlphp_config_secretsalt']) ? $CONFIG['okta_simplesamlphp_config_secretsalt'] : 'wasqllqsawwasqllqsaw';?>">
-			<?=configBuildFormField('okta_simplesamlphp_config_session__cookie__domain');?>
-			<?=configBuildFormField('okta_simplesamlphp_config_session__cookie__lifetime_int');?>
-			<input type="hidden" name="okta_simplesamlphp_config_store__type" value="sql">
-			<?=configBuildFormField('okta_simplesamlphp_config_store__sql__dsn');?>
-			<div style="min-width:175px;"><label>Auth. Admin Password</label><?=configBuildFormField('okta_simplesamlphp_config_auth__adminpassword');?></div>
-			<div style="min-width:175px;"><label>Session Duration (Seconds)</label><?=configBuildFormField('okta_simplesamlphp_config_session__duration_int');?></div>
-			<div style="min-width:175px;"><label>Technical Contact Name</label><?=configBuildFormField('okta_simplesamlphp_config_technicalcontact_name');?></div>
-			<div style="min-width:175px;"><label>Technical Contact Email</label><?=configBuildFormField('okta_simplesamlphp_config_technicalcontact_email');?></div>
-		</div>
-		<!-- Okta SAML application configuration instructions -->
-		<p>Use the following values to setup the Okta application:</p>
-		<div style="margin:5px 0 10px 30px;">
-			<div data-displayif="okta_simplesamlphp_service_provider_id:notblank">
-				<p>Single sign on/ACS URL: <span style="font-family:monospace; font-size:13px;"><?=configGetOktaSAMLACSURL();?><span data-behavior="copyvalue" data-id="okta_simplesamlphp_service_provider_id"></span></span></p>
-				<p>Audience URI/SP Entity ID: <span style="font-family:monospace; font-size:13px;"><?=configGetOktaSAMLSPEntityID();?><span data-behavior="copyvalue" data-id="okta_simplesamlphp_service_provider_id"></span></span></p>
-			</div>
-			<div data-hideif="okta_simplesamlphp_service_provider_id:notblank">
-				<p>Please enter a value for Service Provider ID to see the Okta application configuration URLs.</p>
-			</div>
-		</div>
-		<!-- SimpleSAMLphp server configuration instructions -->
-		<p>For SAML authentication, add the following directives for SimpleSAMLphp to the WaSQL virtual host (Apache directives shown):</p>
-		<div style="margin:5px 0 10px 30px;">
-			<pre style="font-family:monospace; font-size:13px;"><?=configGetSimpleSAMLphpVirtualHostDirectives();?></pre>
-		</div>
-	</div>
-	<div class="wacss_top10"><label>Metadata URL</label><?=configBuildFormField('okta_metadata_url');?></div>
-	<div class="wacss_top10"><label>Redirect URI</label><?=configBuildFormField('okta_redirect_uri');?></div>
+	<div class="wacss_top10"><label>Redirect URI (must match a sign-in redirect URI in Okta exactly)</label><?=configBuildFormField('okta_redirect_uri',array('placeholder'=>"https://{$_SERVER['HTTP_HOST']}/"));?></div>
 </view:config_users_okta_settings>
 
 <view:config_sync>

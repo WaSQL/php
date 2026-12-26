@@ -1365,6 +1365,37 @@ Everything lives in the DB; no core files. Four `_pages` records (template 1 = b
 - **Embedding untrusted/third-party html (games):** serve it from its own route with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; ...` and embed with `<iframe sandbox="allow-scripts" allow="gamepad *; autoplay *; fullscreen *">` (never `allow-same-origin`). Talk to it only with `postMessage`, and only trust `e.source === frame.contentWindow`. Focus must be requested again on the frame's `load` event.
 - **Driving the debug Chrome from scripts:** a tab opened with `/json/new` can be a background tab where `requestAnimationFrame` stops; call `Page.bringToFront`. File inputs: `DOM.setFileInputFiles`.
 
+## Site libraries (`_extras`, backend `?_menu=extras`)
+
+A site can register its own css/js library at a fixed version. WaSQL stores a copy in the site's `_extras` table and uses it wherever that name is loaded (`minifyJsFile('quill')`, `minifyCssFile`, `loadExtrasJs`, `loadExtrasCss`). With no active row, the copy in `wfiles/{js|css}/extras` is used.
+
+- The backend always uses the shipped copies, so a site can't break its own admin pages.
+- The page shows new versions (jsDelivr) and known vulnerabilities (OSV.dev). Nothing updates until an admin clicks Update; one older version is kept for rollback. Update refuses a new version that has a known vulnerability when the current one has none.
+- To add one, search by name or purpose, or paste a link. WaSQL picks the version and file; "Use a different version or file" changes them.
+- JS must be a browser (umd/iife) build. An ES module stops the whole bundle from running, so it is refused.
+- Only css and js. PHP extras stay in `php/extras` and are listed there for information.
+- Shipped libraries and their versions are listed in `php/schema/extras.json`. Update it when a shipped file changes. `"action":"retire"` means the file is going to be removed.
+- `php wasql_extras.php` (dry run) and `--apply` copy retiring libraries into the sites that use them. Run it on every server before pulling a release that deletes them.
+- Core lookup: `wasqlGetExtra($name,$type)` in `php/wasql.php`.
+
+## Okta login (OpenID Connect; OKTA and OKTA+LDAP)
+`php/extras/okta.php` signs people in with OpenID Connect; `userOktaAuth()` in `php/user.php` matches them to `_users`. SAML (SimpleSAMLphp) was removed 2026-12-26.
+
+**Set up:** in Okta, create an app integration: *OIDC - OpenID Connect*, type *Web Application*, and assign people to it. Then in the backend's Configuration > User Authentication pick OKTA or OKTA+LDAP and fill in:
+| Setting | Value |
+| --- | --- |
+| `okta_metadata_url` | `https://{org}.okta.com`, or `https://{org}.okta.com/oauth2/default`. A full `.well-known` URL also works |
+| `okta_client_id`, `okta_client_secret` | From the Okta app |
+| `okta_redirect_uri` | An https page on the site, exactly as entered in Okta's sign-in redirect URIs. Use the same host name people browse to, or the session cookie is lost |
+| `authldap_admin` | Usernames that become admins (also used without LDAP) |
+
+- **Every page needs a login** when Okta is on: visitors are sent to Okta. Ajax calls and js/css bundles are not redirected.
+- **Matching:** username first, then email if exactly one user has it and Okta hasn't marked it unverified. New people are added with `utype` 1. Existing users keep their username, password, `active` and admin level; removing a name from `authldap_admin` does not demote them.
+- **OKTA+LDAP:** the service account looks the person up by `mail` or `samaccountname`. LDAP values win, so the username is the LDAP one. Someone disabled in LDAP is refused.
+- Profile and LDAP values are copied once per sign-in, not on every page.
+- `?_logoff=1` and `?_logout=1` sign out of the site, not of Okta. After 15 seconds the next page view signs the person back in if their Okta session is still open.
+- A failed sign-in shows the reason in `$_REQUEST['_login_error']` and the user log.
+
 ## Common scenarios (copy-paste starters)
 
 **Create a new page:** create the page record via the WaSQL web interface → "work on {alias} {page}" (`php workon.php {alias} {page}`, which starts the watcher via `php postedit/postedit.php {alias}` — see `postedit.md`; do NOT use `p.bat`, it's unreliable when launched via `Start-Process`) → edit the generated files in your IDE → changes auto-sync back to the DB.

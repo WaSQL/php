@@ -55,15 +55,6 @@ $temp_htaccess_dst="{$temp_path}/.htaccess";
 if(is_file($temp_htaccess_src) && (!is_file($temp_htaccess_dst) || filesize($temp_htaccess_dst)!==filesize($temp_htaccess_src))){
 	@copy($temp_htaccess_src,$temp_htaccess_dst);
 }
-//Rewrite and redirect SimpleSAMLphp requests here as an alternative to using a rewrite rule in the .htaccess file
-$simplesaml_alias='simplesaml/';
-$simplesaml_webroot='/php/extras/simplesamlphp/www/';
-if(isset($_REQUEST['_view']) && ($pos=strpos($_REQUEST['_view'],$simplesaml_alias))===0){
-	$simplesamlphp_url=$simplesaml_webroot;
-	$url=substr_replace($_REQUEST['_view'],$simplesamlphp_url,$pos,strlen($simplesaml_alias)); // Replace first occurrence of the alias only
-	header('Location: '.$url);
-	exit;
-}
 $loadtimes['common']=number_format((microtime(true)-$stime),3);
 if(isset($_REQUEST['_view'])){
 //check for minify redirect
