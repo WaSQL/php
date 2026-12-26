@@ -6997,6 +6997,42 @@ function cleanDir($dir='') {
 	return true;
 	}
 
+//---------- begin function commonUpdateWasql---------------
+/**
+* @describe updates WaSQL with git pull --ff-only and returns the results as HTML. Used by the cron scripts when someone clicks Update WaSQL
+* @param [dir] string - folder of the git checkout. Defaults to the WaSQL folder
+* @return string - HTML that says whether it updated, was already current, or failed and why
+* @usage $message=commonUpdateWasql();
+*/
+function commonUpdateWasql($dir=''){
+	//cron can start in any folder, so always say where the checkout is
+	if(!strlen($dir)){$dir=dirname(dirname(__FILE__));}
+	//--ff-only: never create a merge commit on a server. If it cannot simply move forward it changes nothing
+	$out=cmdResults('git pull --ff-only','',$dir);
+	$output=trim(($out['stdout'] ?? '').PHP_EOL.($out['stderr'] ?? ''));
+	$code=(int)($out['rtncode'] ?? 0);
+	$hint='';
+	if($code!=0){
+		$title='Update failed. Nothing was changed.';
+		if(preg_match('/not possible to fast-forward|diverging branches|divergent branches/i',$output)){
+			$hint='This server has commits of its own that are not on GitHub. Someone needs to sort those out from a command line on the server.';
+		}
+		elseif(preg_match('/would be overwritten/i',$output)){
+			$hint='The files listed below were changed or added on this server, and the update needs to replace them. Undo or move them, then try again.';
+		}
+		elseif(preg_match('/dubious ownership/i',$output)){
+			$hint='The user that runs cron does not own the WaSQL folder. The command git suggests below fixes that, run as that user.';
+		}
+	}
+	elseif(preg_match('/already up.to.date/i',$output)){$title='WaSQL is already up to date.';}
+	else{$title='WaSQL was updated.';}
+	$color=$code!=0?'#c00d25':'#149900';
+	$rtn='<div style="margin:10px;"><b style="color:'.$color.';">'.$title.'</b></div>'.PHP_EOL;
+	if(strlen($hint)){$rtn.='<div style="margin:10px;">'.$hint.'</div>'.PHP_EOL;}
+	$rtn.='<div style="margin:10px;">Cmd: git pull --ff-only</div>'.PHP_EOL;
+	$rtn.='<pre style="margin-bottom:0px;margin-left:10px;padding:10px;background:#f0f0f0;display:inline-block;border:1px solid #ccc;border-radius:3px;">'.encodeHtml($output).'</pre>'.PHP_EOL;
+	return $rtn;
+}
 //---------- begin function cmdResults---------------
 /**
 * @describe executes command and returns results

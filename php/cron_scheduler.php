@@ -173,8 +173,7 @@ ENDOFSQL;
 			//not tied to a cron - $rec here was a leftover from the run_now loop (undefined when nothing was due)
 			cronMessage("db:{$CONFIG['name']}, msg: WaSQL update",1);
 			unlink("{$tpath}/wasql.update");
-			$out=cmdResults('git pull');
-			$message="Cmd: {$out['cmd']}<br><pre style=\"margin-bottom:0px;margin-left:10px;padding:10px;background:#f0f0f0;display:inline-block;border:1px solid #ccc;border-radius:3px;\">{$out['stdout']}".PHP_EOL.$out['stderr']."</pre>";
+			$message=commonUpdateWasql();
 			$ok=setFileContents("{$tpath}/wasql.update.log",$message);
 		}
 		//check for wasql.killpid file
