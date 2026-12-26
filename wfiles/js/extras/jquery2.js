@@ -4839,7 +4839,6 @@ jQuery.fn.extend({
 
 
 var
-	rxhtmlTag = /<(?!area|br|col|embed|hr|img|input|link|meta|param)(([\w:]+)[^>]*)\/>/gi,
 	rtagName = /<([\w:]+)/,
 	rhtml = /<|&#?\w+;/,
 	rnoInnerhtml = /<(?:script|style|link)/i,
@@ -4852,8 +4851,6 @@ var
 	// We have to close these tags to support XHTML (#13200)
 	wrapMap = {
 
-		// Support: IE 9
-		option: [ 1, "<select multiple='multiple'>", "</select>" ],
 
 		thead: [ 1, "<table>", "</table>" ],
 		col: [ 2, "<table><colgroup>", "</colgroup></table>" ],
@@ -4863,8 +4860,105 @@ var
 		_default: [ 0, "", "" ]
 	};
 
-// Support: IE 9
-wrapMap.optgroup = wrapMap.option;
+// WaSQL: CVE-2020-11023 fix from jQuery 3.5.0. Only very old browsers need <option> wrapped in a <select>,
+// and the wrapper could turn harmless text into a running script
+(function() {
+	var div = document.createElement( "div" );
+	div.innerHTML = "<option></option>";
+	if ( !div.lastChild ) {
+		wrapMap.option = wrapMap.optgroup = [ 1, "<select multiple='multiple'>", "</select>" ];
+	}
+})();
+
+// WaSQL: CVE-2020-11022 fix. Writes <div/> as <div></div>, as this version of jQuery always has, but only
+// for real tags. The original pattern also changed text inside attributes, comments, styles and scripts,
+// which could turn harmless text into a running script. jQuery 3.5 dropped the step completely instead
+var xhtmlVoid = /^(?:area|br|col|embed|hr|img|input|link|meta|param)/i,
+	// the browser reads what follows these differently, so they are left exactly as written
+	xhtmlSkip = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)$/i,
+	xhtmlKeep = /^(?:select|template)$/i;
+
+function closeXhtmlTags( html ) {
+	var name, lower, chr, quote, afterEquals, end, body,
+		out = "",
+		last = 0,
+		pos = 0,
+		len = html.length;
+
+	if ( html.indexOf( "/>" ) === -1 ) {
+		return html;
+	}
+	while ( ( pos = html.indexOf( "<", pos ) ) !== -1 ) {
+		if ( html.substr( pos, 4 ) === "<!--" ) {
+			end = html.indexOf( "-->", pos + 2 );
+			if ( end === -1 ) {
+				break;
+			}
+			pos = end + 3;
+			continue;
+		}
+		end = pos + 1;
+		while ( end < len && /[\w:]/.test( html.charAt( end ) ) ) {
+			end++;
+		}
+		name = html.slice( pos + 1, end );
+		if ( !name ) {
+			pos++;
+			continue;
+		}
+
+		// Find the end of the tag. A > inside a quoted value does not end it
+		quote = "";
+		afterEquals = false;
+		for ( ; end < len; end++ ) {
+			chr = html.charAt( end );
+			if ( quote ) {
+				if ( chr === quote ) {
+					quote = "";
+				}
+			} else if ( chr === ">" ) {
+				break;
+			} else if ( afterEquals && ( chr === "\"" || chr === "'" ) ) {
+				quote = chr;
+				afterEquals = false;
+			} else if ( chr === "=" ) {
+				afterEquals = true;
+			} else if ( !/\s/.test( chr ) ) {
+				afterEquals = false;
+			}
+		}
+		if ( end >= len ) {
+			break;
+		}
+
+		if ( xhtmlSkip.test( name ) ) {
+			// Everything up to the closing tag is text, not tags
+			lower = "</" + name.toLowerCase();
+			pos = end + 1;
+			while ( ( pos = html.indexOf( "</", pos ) ) !== -1 &&
+				html.substr( pos, lower.length ).toLowerCase() !== lower ) {
+				pos += 2;
+			}
+			if ( pos === -1 ) {
+				break;
+			}
+			pos += 2;
+			continue;
+		}
+
+		body = html.slice( pos + 1, end );
+		if ( body.charAt( body.length - 1 ) === "/" && !xhtmlVoid.test( name ) && !xhtmlKeep.test( name ) ) {
+			body = body.slice( 0, -1 );
+			// Never build something that ends a comment or a CDATA section
+			if ( body.indexOf( ">" ) === -1 && !/[\-\]!]$/.test( body ) ) {
+				out += html.slice( last, pos ) + "<" + body + "></" + name + ">";
+				last = end + 1;
+			}
+		}
+		pos = end + 1;
+	}
+	return out + html.slice( last );
+}
 
 wrapMap.tbody = wrapMap.tfoot = wrapMap.colgroup = wrapMap.caption = wrapMap.thead;
 wrapMap.th = wrapMap.td;
@@ -5040,7 +5134,7 @@ jQuery.extend({
 					// Deserialize a standard representation
 					tag = ( rtagName.exec( elem ) || [ "", "" ] )[ 1 ].toLowerCase();
 					wrap = wrapMap[ tag ] || wrapMap._default;
-					tmp.innerHTML = wrap[ 1 ] + elem.replace( rxhtmlTag, "<$1></$2>" ) + wrap[ 2 ];
+					tmp.innerHTML = wrap[ 1 ] + closeXhtmlTags( elem ) + wrap[ 2 ];
 
 					// Descend through wrappers to the right content
 					j = wrap[ 0 ];
@@ -5241,7 +5335,7 @@ jQuery.fn.extend({
 			if ( typeof value === "string" && !rnoInnerhtml.test( value ) &&
 				!wrapMap[ ( rtagName.exec( value ) || [ "", "" ] )[ 1 ].toLowerCase() ] ) {
 
-				value = value.replace( rxhtmlTag, "<$1></$2>" );
+				value = closeXhtmlTags( value );
 
 				try {
 					for ( ; i < l; i++ ) {
